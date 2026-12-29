@@ -1,0 +1,14 @@
+**
+!Directory.Build.props
+!global.json
+!src/
+!src/Host/
+!src/Host/**
+!src/Modules/
+!src/Modules/**
+**/bin
+**/obj
+**/.env*
+**/*.user
+**/*.pfx
+**/appsettings.*.local.json

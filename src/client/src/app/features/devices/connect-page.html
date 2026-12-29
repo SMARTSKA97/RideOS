@@ -1,0 +1,166 @@
+<main class="page-enter mx-auto flex min-h-dvh w-full max-w-[600px] flex-col justify-between px-4 pt-8 pb-6">
+  <div>
+    <h1 class="mb-5 text-3xl font-bold tracking-tight">Devices</h1>
+
+    <!-- Sleek Material 3 segmented radio bar (hardware only: Smart | Classic) -->
+    <div role="radiogroup" aria-label="Trainer mode"
+      class="mb-5 grid grid-cols-2 gap-1 rounded-full border border-line bg-panel p-1">
+      @for (opt of modeOptions(); track opt.id) {
+        <button type="button" role="radio"
+          [attr.aria-checked]="d.mode() === opt.id"
+          [disabled]="d.busy()"
+          class="m3-card rounded-full border-none py-2.5 text-sm font-bold transition-all"
+          [class.bg-accent]="d.mode() === opt.id"
+          [class.text-black]="d.mode() === opt.id"
+          [class.bg-transparent]="d.mode() !== opt.id"
+          [class.text-muted]="d.mode() !== opt.id"
+          (click)="selectMode(opt.id)">{{opt.label}}</button>
+      }
+    </div>
+
+    @if (d.reconnecting()) {
+      <p role="status" class="mt-0 mb-3 rounded-2xl bg-control px-3.5 py-2.5 text-xs text-accent">{{d.reconnecting()}}</p>
+    }
+    @if (d.error()) {
+      <p role="alert" class="mt-0 mb-3 rounded-2xl bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">{{d.error()}}</p>
+    }
+
+    <!-- Sensor Cards (Green when connected, scrolling name + live value + signal tower) -->
+      <div class="grid grid-cols-2 gap-2.5">
+        @for (card of sensorCards(); track card.role) {
+          <button type="button"
+            class="m3-card flex min-h-[110px] flex-col justify-between overflow-hidden rounded-[26px] border p-4 text-left transition-colors"
+            [class.col-span-2]="card.role === 'trainer'"
+            [class.border-emerald-400/70]="card.connected"
+            [class.bg-emerald-950/35]="card.connected"
+            [class.border-line]="!card.connected"
+            [class.bg-panel]="!card.connected"
+            (click)="openSensorSheet(card)">
+            <div class="flex w-full items-center justify-between gap-2">
+              <span class="text-xs font-bold tracking-wide"
+                [class.text-emerald-300]="card.connected"
+                [class.text-muted]="!card.connected">{{card.title}}</span>
+              @if (card.connected) {
+                <span class="flex shrink-0 items-center gap-1.5" aria-label="Connected signal">
+                  @if (card.battery !== undefined) {
+                    <span class="text-[10px] font-bold tabular-nums"
+                      [class.text-amber-300]="card.battery <= 20"
+                      [class.text-emerald-300]="card.battery > 20">{{card.battery}}%</span>
+                  }
+                  <span class="flex items-end gap-0.5">
+                    <i class="h-1.5 w-1 rounded-full bg-emerald-400"></i>
+                    <i class="h-2.5 w-1 rounded-full bg-emerald-400"></i>
+                    <i class="h-3.5 w-1 rounded-full bg-emerald-400"></i>
+                  </span>
+                </span>
+              } @else {
+                <span class="size-2 rounded-full bg-line"></span>
+              }
+            </div>
+
+            @if (card.connected) {
+              <div class="mt-2 w-full overflow-hidden">
+                <span class="marquee-text text-xs font-semibold text-emerald-200">{{card.deviceName}}</span>
+                <strong class="block text-xl font-bold tabular-nums text-[#f4f7f5]">{{card.valueText}}</strong>
+              </div>
+            } @else {
+              <span class="mt-3 text-xs font-semibold text-muted">Tap to connect</span>
+            }
+          </button>
+        }
+      </div>
+  </div>
+
+  <!-- Single Skip + Continue row -->
+  <div class="mt-6 flex gap-3">
+    <button type="button" class="m3-card rounded-full border border-line bg-panel px-6 py-3.5 text-sm font-semibold text-muted"
+      (click)="continueHome()">Skip</button>
+    <button type="button" class="m3-card flex-1 rounded-full bg-accent px-6 py-3.5 text-sm font-bold text-black"
+      (click)="continueHome()">Continue</button>
+  </div>
+</main>
+
+<!-- Modern Material 3 Sensor Bottom Sheet (Connected + Available sections) -->
+@if (activeCardInfo(); as info) {
+  <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-sm" (click)="closeSheet()">
+    <div class="sheet-up w-full max-w-[540px] rounded-t-[32px] border-t border-x border-line bg-panel p-5 pb-8 shadow-2xl"
+      (click)="$event.stopPropagation()">
+      <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-line"></div>
+
+      <div class="mb-4 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          @if (d.scanningKind()) {
+            <div class="relative grid size-10 shrink-0 place-items-center">
+              <span class="radar-ring absolute size-10 rounded-full border border-accent"></span>
+              <span class="radar-ring-delay absolute size-10 rounded-full border border-accent"></span>
+              <span class="size-3 rounded-full bg-accent"></span>
+            </div>
+          }
+          <h2 class="my-0 text-xl font-bold">{{info.title}}</h2>
+        </div>
+        <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-xs" (click)="closeSheet()">Done</button>
+      </div>
+
+      <!-- Connected section: Tower + Value -->
+      @if (connectedForSheet().length) {
+        <small class="mb-2 block text-emerald-300">CONNECTED</small>
+        <div class="mb-4 space-y-2">
+          @for (src of connectedForSheet(); track src.id) {
+            <div class="flex items-center justify-between gap-3 rounded-2xl border p-3"
+              [class.border-emerald-400/70]="isSelectedSource(src.id)"
+              [class.bg-emerald-950/30]="isSelectedSource(src.id)"
+              [class.border-line]="!isSelectedSource(src.id)"
+              [class.bg-canvas]="!isSelectedSource(src.id)">
+              <button type="button" class="min-w-0 flex-1 border-none bg-transparent p-0 text-left"
+                (click)="selectOverride(src.id)">
+                <span class="block truncate text-sm font-bold text-[#f4f7f5]">{{src.name}}</span>
+                <span class="text-xs font-semibold tabular-nums text-emerald-300">{{sheetLiveValue(src.id)}}</span>
+              </button>
+              <span class="flex shrink-0 items-end gap-0.5" aria-label="Signal">
+                <i class="h-1.5 w-1 rounded-full bg-emerald-400"></i>
+                <i class="h-2.5 w-1 rounded-full bg-emerald-400"></i>
+                <i class="h-3.5 w-1 rounded-full bg-emerald-400"></i>
+              </span>
+              <button type="button" class="rounded-full border border-line bg-control px-3 py-1.5 text-xs"
+                (click)="d.remove(src.id)">Remove</button>
+            </div>
+            @if (info.role === 'watts') {
+              <div class="flex items-center justify-between px-1 text-[11px]">
+                <span class="text-muted">{{d.calibrationStatus()}}</span>
+                <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-[11px]"
+                  (click)="d.calibratePower(src.id)">Calibrate</button>
+              </div>
+            }
+          }
+        </div>
+      }
+
+      <!-- Available section: Tower only -->
+      <div class="mb-2 flex items-center justify-between">
+        <small class="text-accent">AVAILABLE</small>
+        @if (!d.scanningKind()) {
+          <button type="button" class="border-none bg-transparent p-0 text-xs font-semibold text-accent"
+            (click)="d.pair(info.scanKind)">Scan again</button>
+        }
+      </div>
+      <div class="max-h-52 space-y-2 overflow-auto">
+        @for (dev of d.discovered(); track dev.id) {
+          @let lvl = signalLevel(dev.rssi);
+          <button type="button"
+            class="m3-card flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-canvas px-4 py-3 text-left"
+            (click)="d.connectDiscovered(dev)">
+            <span class="truncate text-sm font-semibold text-[#f4f7f5]">{{dev.name}}</span>
+            <span class="flex shrink-0 items-end gap-0.5" aria-label="Signal">
+              <i class="h-1.5 w-1 rounded-full" [class.bg-accent]="lvl >= 1" [class.bg-line]="lvl < 1"></i>
+              <i class="h-2.5 w-1 rounded-full" [class.bg-accent]="lvl >= 2" [class.bg-line]="lvl < 2"></i>
+              <i class="h-3.5 w-1 rounded-full" [class.bg-accent]="lvl >= 3" [class.bg-line]="lvl < 3"></i>
+              <i class="h-4.5 w-1 rounded-full" [class.bg-accent]="lvl >= 4" [class.bg-line]="lvl < 4"></i>
+            </span>
+          </button>
+        } @empty {
+          <p class="my-2 text-center text-xs text-muted">{{d.scanningKind() ? 'Searching nearby…' : 'No sensors found'}}</p>
+        }
+      </div>
+    </div>
+  </div>
+}

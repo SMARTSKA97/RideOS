@@ -1,0 +1,81 @@
+<div class="mb-2 flex items-center justify-between gap-2">
+  <div class="flex gap-1">
+    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canUndo()" (click)="undo()" aria-label="Undo">↶</button>
+    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canRedo()" (click)="redo()" aria-label="Redo">↷</button>
+    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(0.75)" title="Shorten durations">×0.75</button>
+    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(1.25)" title="Extend durations">×1.25</button>
+  </div>
+  <div class="flex rounded-full bg-control p-0.5 text-xs">
+    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='W'" [class.text-black]="unit()==='W'" [class.bg-transparent]="unit()!=='W'" (click)="unit.set('W')">W</button>
+    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='%FTP'" [class.text-black]="unit()==='%FTP'" [class.bg-transparent]="unit()!=='%FTP'" (click)="unit.set('%FTP')">%FTP</button>
+  </div>
+</div>
+<div class="mb-2 flex flex-wrap gap-1">
+  @for (b of palette; track b.name) {
+    <button type="button" class="rounded-full px-3 py-1.5 text-xs" [disabled]="blocks().length >= 500" (click)="add(b)">+ {{b.name}}</button>
+  }
+</div>
+<details class="mb-3 rounded-2xl bg-canvas px-3 py-2 text-xs">
+  <summary class="cursor-pointer font-semibold text-accent">+ Repeat group</summary>
+  <div class="mt-2 grid grid-cols-3 gap-2">
+    <label>Repeats<input #reps type="number" min="1" max="20" value="4"></label>
+    <label>Work (s)<input #onS type="number" min="10" max="3600" value="60"></label>
+    <label>Rest (s)<input #offS type="number" min="10" max="3600" value="60"></label>
+    <label>Work ({{unit()}})<input #onW type="number" min="10" max="2000" [value]="unit() === '%FTP' ? 110 : 220"></label>
+    <label>Rest ({{unit()}})<input #offW type="number" min="0" max="2000" [value]="unit() === '%FTP' ? 55 : 110"></label>
+    <button type="button" class="self-end rounded-full bg-accent py-2 text-xs font-bold text-black"
+      (click)="addRepeatGroup(reps.valueAsNumber, onS.valueAsNumber, offS.valueAsNumber, onW.valueAsNumber, offW.valueAsNumber)">Add</button>
+  </div>
+</details>
+<div class="flex h-20 items-end overflow-hidden rounded-2xl bg-canvas" role="img" aria-label="Workout profile">
+  @for (b of blocks(); track $index) {
+    <div [style.flex]="b.seconds" class="h-full" [class.opacity-45]="$index !== index()">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="size-full">
+        <polygon [attr.points]="'0,100 0,'+(94-88*b.target/max())+' 100,'+(94-88*(b.endTarget ?? b.target)/max())+' 100,100'"
+          [attr.fill]="b.effort ? 'var(--accent)' : '#56b9ce'"/>
+      </svg>
+    </div>
+  }
+</div>
+<div cdkDropList class="mt-2 max-h-44 overflow-auto" (cdkDropListDropped)="move($event.previousIndex,$event.currentIndex)">
+  @for (b of blocks(); track $index) {
+    <div cdkDrag cdkDragPreviewContainer="parent" cdkDragLockAxis="y" class="block-row" [class.selected]="$index === index()">
+      <span cdkDragHandle aria-hidden="true">⠿</span>
+      <button type="button" (click)="active.set($index)" class="flex min-w-0 flex-1 justify-between gap-2 bg-transparent text-left">
+        <span class="truncate">{{$index+1}}. {{b.name}}</span>
+        <span class="shrink-0 tabular-nums">{{b.seconds}}s · {{displayPower(b.target)}}{{b.endTarget === undefined ? '' : '→'+displayPower(b.endTarget)}} {{unit()}}</span>
+      </button>
+    </div>
+  }
+</div>
+@if (selected(); as block) {
+  <div class="my-3 flex flex-wrap items-center gap-1">
+    <b class="mr-auto">#{{index()+1}}</b>
+    <button type="button" aria-label="Move up" [disabled]="index()===0" (click)="move(index(),index()-1)">↑</button>
+    <button type="button" aria-label="Move down" [disabled]="index()===blocks().length-1" (click)="move(index(),index()+1)">↓</button>
+    <button type="button" [disabled]="blocks().length>=500" (click)="add(block)">Copy</button>
+    <button type="button" (click)="remove()">Remove</button>
+  </div>
+  <div class="grid grid-cols-2 gap-2">
+    <label>Name<input #title [value]="block.name" maxlength="80" required (input)="edit({name:title.value})"></label>
+    <label>Seconds<input #duration type="number" min="1" max="21600" required [value]="block.seconds" (input)="edit({seconds:duration.valueAsNumber})"></label>
+    <label>Start ({{unit()}})<input #watts type="number" min="0" max="2000" required [value]="displayPower(block.target)" (input)="edit({target: parsePower(watts.value) ?? 0})"></label>
+    <label>Ramp ({{unit()}})<input #end type="number" placeholder="Optional" min="0" max="2000" [value]="displayPower(block.endTarget)" (input)="edit({endTarget: parsePower(end.value)})"></label>
+    <label>Cadence (rpm)<input #rpm type="number" min="1" max="250" placeholder="Optional" [value]="block.rpm ?? ''" (input)="edit({rpm:rpm.value ? rpm.valueAsNumber : undefined})"></label>
+    <button class="self-end" type="button" [disabled]="(block.cues?.length ?? 0)>=100" (click)="cue(block.cues?.length ?? 0,{offset:0,text:'Go'})">+ Cue</button>
+  </div>
+  @for (msg of block.cues; track $index) {
+    <div class="mt-2 flex items-end gap-2">
+      <label class="w-20">At (s)<input #at type="number" min="0" [max]="block.seconds-1" required [value]="msg.offset" (input)="cue($index,{offset:at.valueAsNumber})"></label>
+      <label class="flex-1">Cue<input #text maxlength="240" required [value]="msg.text" (input)="cue($index,{text:text.value})"></label>
+      <button type="button" aria-label="Remove cue" (click)="cue($index)">×</button>
+    </div>
+  }
+  <div class="mt-2 flex flex-wrap gap-1">
+    @for (qc of quickCues; track qc) {
+      <button type="button" class="rounded-full px-2.5 py-1 text-[11px]"
+        [disabled]="(block.cues?.length ?? 0)>=100"
+        (click)="cue(block.cues?.length ?? 0, { offset: 0, text: qc })">+ {{qc}}</button>
+    }
+  </div>
+}

@@ -1,0 +1,9 @@
+:host{display:block}
+output{display:block;color:white;font-weight:650;font-size:clamp(24px,6vw,56px);letter-spacing:-.05em}
+em{color:var(--color-muted);font-size:14px;font-style:normal;letter-spacing:0;font-weight:500}
+.profile{background:repeating-linear-gradient(0deg,var(--color-line) 0 1px,transparent 1px 25%)}
+.profile div{background:#56b9ce;border-radius:5px 5px 0 0;opacity:.65;transition:opacity .2s}
+.profile .high{background:var(--accent)}
+.profile .current{opacity:1}
+dialog[open]{animation:sheet .24s cubic-bezier(.18,.85,.28,1.1)}
+@keyframes sheet{from{opacity:0;transform:translateY(18px) scale(.98)}}

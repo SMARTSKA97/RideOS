@@ -1,0 +1,33 @@
+FROM node:26-bookworm-slim AS web
+WORKDIR /app/src/client
+COPY src/client/package.json src/client/package-lock.json ./
+RUN npm install --no-audit --no-fund
+COPY src/workout /app/src/workout
+COPY src/client/ ./
+RUN npm run android
+
+FROM eclipse-temurin:21-jdk-jammy
+ARG CMDLINE_TOOLS_ZIP=commandlinetools-linux-11076708_latest.zip
+ENV ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    PATH="/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:${PATH}"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p "${ANDROID_HOME}/cmdline-tools" \
+    && curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o /tmp/cmdline-tools.zip \
+    && unzip -q /tmp/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools" \
+    && mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest" \
+    && rm /tmp/cmdline-tools.zip \
+    && yes | sdkmanager --licenses > /dev/null \
+    && sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+WORKDIR /app
+COPY --from=web /app/src/client /app/src/client
+COPY --from=web /app/src/workout /app/src/workout
+
+WORKDIR /app/src/client/android
+RUN chmod +x ./gradlew
+
+CMD ["sh", "-c", "./gradlew --no-daemon :app:assembleDebug && mkdir -p /out && cp app/build/outputs/apk/debug/app-debug.apk /out/RideOS-debug.apk && ls -lh /out/RideOS-debug.apk"]

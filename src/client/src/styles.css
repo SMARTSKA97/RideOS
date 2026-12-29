@@ -1,0 +1,211 @@
+@import "tailwindcss" source("./app");
+
+@theme {
+  --color-canvas: #0c1012;
+  --color-panel: #151b1e;
+  --color-control: #202729;
+  --color-line: #30383b;
+  --color-muted: #a6b4ba;
+}
+
+@theme inline {
+  --color-accent: var(--accent);
+}
+
+@layer base {
+  :root {
+    --accent: #c1fa69;
+    color-scheme: dark;
+    font: 16px system-ui;
+    @apply bg-canvas text-[#f4f7f5] tabular-nums;
+  }
+  h1, h2 { @apply my-1 font-bold tracking-[-.045em]; }
+  h2 { @apply text-2xl leading-normal; }
+  small, a, b, aside { @apply text-accent; }
+  a { @apply underline; }
+  small { @apply text-[11px] font-bold tracking-widest; }
+  p { @apply my-[1em] text-sm text-muted; }
+  button {
+    @apply cursor-pointer rounded-2xl border border-line bg-control px-4 py-3 text-sm font-semibold;
+    transition: transform .22s cubic-bezier(.2,.9,.3,1.25), background-color .18s, border-color .18s;
+  }
+  button:hover:enabled { background: #2c3639; }
+  button:active:enabled { transform: scale(.96); transition-duration: .08s; }
+  :disabled { @apply cursor-default opacity-50; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  body:has(dialog[open]) { overflow: hidden; }
+  section, dialog { @apply rounded-[28px] border border-line bg-panel; }
+
+  /* Modern Material 3 select dropdowns */
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    border-radius: 16px;
+    border: 1px solid #30383b;
+    background-color: #151b1e;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a6b4ba' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 16px;
+    padding: 10px 38px 10px 14px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #f4f7f5;
+    transition: border-color .18s, background-color .18s;
+  }
+  select:hover:enabled, select:focus { border-color: var(--accent); background-color: #1b2327; outline: none; }
+
+  /* Modern Material 3 text, number, url, password & date inputs */
+  input[type="text"],
+  input[type="number"],
+  input[type="url"],
+  input[type="password"],
+  input[type="date"] {
+    border-radius: 16px;
+    border: 1px solid #30383b;
+    background-color: #0f1417;
+    color: #f4f7f5;
+    transition: border-color .18s, box-shadow .18s, background-color .18s;
+  }
+  input[type="text"]:focus,
+  input[type="number"]:focus,
+  input[type="url"]:focus,
+  input[type="password"]:focus,
+  input[type="date"]:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+    background-color: #131a1d;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.85) sepia(0.2) saturate(2) hue-rotate(40deg);
+    cursor: pointer;
+    opacity: 0.85;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] { -moz-appearance: textfield; }
+
+  /* Modern Material 3 switch toggles */
+  input[type="checkbox"][role="switch"] {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 48px;
+    height: 28px;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 999px;
+    border: 1.5px solid #49565b;
+    background: #1a2124;
+    transition: background-color .2s cubic-bezier(.2,.8,.2,1), border-color .2s;
+  }
+  input[type="checkbox"][role="switch"]::before {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 19px;
+    height: 19px;
+    border-radius: 999px;
+    background: #9aaab0;
+    transition: transform .22s cubic-bezier(.2,.9,.3,1.25), background-color .2s;
+  }
+  input[type="checkbox"][role="switch"]:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  input[type="checkbox"][role="switch"]:checked::before {
+    transform: translateX(20px);
+    background: #0c1012;
+  }
+
+  /* Modern Material 3 range sliders */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    height: 24px;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: #2c3538;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    margin-top: -7px;
+    height: 20px;
+    width: 20px;
+    border-radius: 999px;
+    background: var(--accent);
+    border: 2px solid #0c1012;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .45);
+    transition: transform .15s;
+  }
+  input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
+
+  /* Modern Material 3 file selector pill */
+  input[type="file"]::file-selector-button {
+    cursor: pointer;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #0c1012;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 8px 16px;
+    margin-right: 10px;
+    transition: opacity .15s, transform .15s;
+  }
+  input[type="file"]::file-selector-button:active { transform: scale(.96); }
+}
+
+ride-app.calm, ride-app.calm *, ride-app.calm *::before {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; transition: none !important; }
+}
+
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(10px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sheet-up {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes radar-pulse {
+  0% { transform: scale(.45); opacity: .75; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+.page-enter { animation: page-enter .26s cubic-bezier(.2, .85, .25, 1) both; }
+.sheet-up { animation: sheet-up .32s cubic-bezier(.16, 1, .3, 1) both; }
+.radar-ring { animation: radar-pulse 1.8s cubic-bezier(.2, .6, .4, 1) infinite; }
+.radar-ring-delay { animation: radar-pulse 1.8s cubic-bezier(.2, .6, .4, 1) .6s infinite; }
+
+.m3-card {
+  transition: transform .22s cubic-bezier(.2, .9, .3, 1.25), background-color .2s, border-color .2s;
+}
+.m3-card:active { transform: scale(.975); }
+
+@keyframes marquee-scroll {
+  0%, 15% { transform: translateX(0); }
+  85%, 100% { transform: translateX(-35%); }
+}
+.marquee-text {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee-scroll 6s linear infinite alternate;
+}

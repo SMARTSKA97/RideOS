@@ -1,0 +1,25 @@
+<details class="my-3 rounded-2xl border border-line px-3 py-2">
+  <summary class="cursor-pointer py-1 text-sm font-semibold text-accent">My workouts · {{templates().length}}</summary>
+  <div class="my-2 flex gap-2">
+    <input #name placeholder="Workout name" aria-label="Workout name" maxlength="48"
+      class="min-w-0 flex-1 rounded-xl bg-control px-3"
+      (keydown.enter)="$event.preventDefault(); save(name)">
+    <button type="button" [disabled]="busy() || !valid()" (click)="save(name)">Save</button>
+  </div>
+  <div role="status" class="text-sm text-muted">{{message()}}</div>
+  @for (item of templates(); track item.name) {
+    <div class="mt-2 flex items-center gap-2 border-t border-line pt-2">
+      @if (deleting() === item.name) {
+        <span class="min-w-0 flex-1 break-words text-sm">Delete {{item.name}}?</span>
+        <button type="button" (click)="deleting.set('')">Keep</button>
+        <button type="button" [disabled]="busy()" (click)="remove(item.name)">Delete</button>
+      } @else {
+        <button type="button" class="min-w-0 flex-1 break-words text-left" (click)="selected.emit(item.workout); message.set('Loaded. Apply to use this workout.')">
+          {{item.name}}
+          <span class="block font-normal text-muted">@if (item.workout.imported; as blocks) { {{blocks.length}} blocks } @else { {{item.workout.repeats}} × {{item.workout.effort}} s · {{item.workout.work}} W }</span>
+        </button>
+        <button type="button" (click)="deleting.set(item.name)">Remove</button>
+      }
+    </div>
+  }
+</details>

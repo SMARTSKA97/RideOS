@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/Host/">
+    <Project Path="src/Host/RideOS.Api/RideOS.Api.csproj" />
+  </Folder>
+  <Folder Name="/Modules/Workouts/">
+    <Project Path="src/Modules/Workouts/RideOS.Modules.Workouts.Domain/RideOS.Modules.Workouts.Domain.csproj" />
+    <Project Path="src/Modules/Workouts/RideOS.Modules.Workouts.Application/RideOS.Modules.Workouts.Application.csproj" />
+    <Project Path="src/Modules/Workouts/RideOS.Modules.Workouts.Infrastructure/RideOS.Modules.Workouts.Infrastructure.csproj" />
+  </Folder>
+</Solution>

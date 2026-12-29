@@ -1,0 +1,139 @@
+# RideOS
+
+**RideOS v1.0.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
+
+It connects directly to real Bluetooth cycling hardware — **Smart trainers (FTMS)** and **Classic speed, cadence, power, and heart rate sensors** — with structured workouts, FTP tests, GPX/TCX/FIT routes, Strava/Intervals.icu compatible exports, and optional self-hosted cloud sync.
+
+---
+
+## Features
+
+- **Hardware-Only Bluetooth Riding**
+  - Smart FTMS trainers (ERG power, resistance, and real trainer slope simulation read from Bluetooth `0x2AD5`)
+  - Classic speed & cadence sensors with optional external power meter and heart rate monitor
+  - Battery `%` indicators, low-battery warnings (`<= 20%`), bounded auto-reconnect, and power meter zero-offset calibration
+  - Screen-wake lock, background foreground service, and media-style pause/resume/stop notification on Android
+- **Structured Workouts & FTP Testing**
+  - 7 preset workout categories including **5 global FTP test protocols**: Ramp, Ramp Lite, 20-min, 2×8-min, and 60-min
+  - Automatic FTP estimation and 7-zone Coggan targets scaled to your saved FTP
+  - Custom drag-and-reorder workout builder with ramps, repeat groups, cues, undo/redo, and difficulty preview
+  - Import **ZWO**, **ERG**, **MRC**, and **FIT** workouts
+  - Mid-ride **ERG / Resistance** toggle, `+30 s` / `Skip block` (disabled during Ramp FTP tests), `1 s / 3 s / 10 s` power smoothing, countdown beeps, and auto-pause
+- **Routes, Climbs & Strava-Ready Maps**
+  - Import **GPX**, **TCX**, and binary **FIT** route files
+  - Automatic trainer slope matching up to your smart trainer's hardware limit, scaled by your hill-difficulty setting
+  - Integrated distance (`km`) and exact positive elevation gain (`m`), including repeated loops and partial finishes
+  - Export **FIT** and **TCX** files with full GPS map coordinates and altitude for **Strava** and **Intervals.icu**
+- **Analytics, Motivation & Reminders**
+  - Normalized Power (NP), Intensity Factor (IF), TSS, power duration curve, time in zones, aerobic drift (Pw:HR), and 60 s HR recovery
+  - 42-day **Fitness (CTL)**, **Fatigue (ATL)**, and **Form (TSB)** dashboard, personal records, 7d/30d **RIDES / TIME / kJ / KM / ELEV** totals, 28-day heatmap, weekly goals, streaks, and badges
+  - Smart next-workout suggestions with one-tap scheduling and instant Undo
+  - Customizable **Hydration** (default 15 min) and **Nutrition** (default 30 min) ride reminders
+  - Shareable **16:10** and **Portrait Story** PNG ride cards
+- **Integrations, Privacy & Sync**
+  - On-device **AES-GCM-256** encrypted storage for personal **Intervals.icu** API keys and server **Sync Keys** (excluded from backups)
+  - Offline upload queue with retry and 14-day planned workout download from Intervals.icu
+  - Optional two-way **PostgreSQL** sync for profiles, custom workouts, scheduled rides, ride summaries, and raw millisecond telemetry with server-side validation
+  - Atomic validated offline JSON backup & restore
+  - Modern Android **Material 3** dark UI with accent colors, pure-black OLED mode, and reduced motion
+
+---
+
+## Build & Run Anywhere with Docker (No GitHub Actions Required)
+
+You do **not** need GitHub Actions or a locally installed Android SDK to build or deploy RideOS.
+
+### 1. Run the Full Stack (Web + .NET API + Flyway + PostgreSQL 18)
+
+```powershell
+# Copy sample environment file and set your own passwords/keys
+Copy-Item .env.example .env
+
+# Start PostgreSQL 18, run Flyway migrations V1-V4, start API and Web UI
+docker compose up -d --build
+```
+
+| Service | Default URL |
+|---|---|
+| Web app | `http://localhost:4200` |
+| API health | `http://localhost:8080/api/v1/health` |
+| Sync status | `http://localhost:8080/api/v1/sync/status` |
+| PostgreSQL 18 | `localhost:5432` |
+
+To enable persistent PostgreSQL sync in the API container, set these in `.env`:
+- `RIDEOS_DB_CONNECTION` — runtime connection string (use a least-privilege role; keep Flyway migration credentials separate)
+- `RIDEOS_SYNC_API_KEY` — long random secret required in `X-RideOS-Sync-Key`
+
+### 2. Build the Android APK via Docker (Any PC / Server)
+
+```powershell
+docker compose --profile android run --rm --build android-build
+```
+
+The APK is written to:
+
+```text
+out/RideOS-debug.apk
+```
+
+Install onto a connected Android device with USB debugging enabled:
+
+```powershell
+adb install -r .\out\RideOS-debug.apk
+```
+
+A persistent Docker volume (`rideos_android_keys`) keeps the signing key consistent across rebuilds so new test APKs upgrade cleanly in place.
+
+### 3. Local Web Development (Optional)
+
+```powershell
+Set-Location src/client
+npm ci
+npm test
+npm run build
+npm start
+```
+
+Open `http://localhost:4200`. On an Android phone connected via USB:
+
+```powershell
+adb reverse tcp:4200 tcp:4200
+```
+
+Then visit `http://localhost:4200` in Chrome on the phone.
+
+---
+
+## Production Deployment Without GitHub Actions
+
+1. **Provision PostgreSQL 18** (self-hosted container or managed host such as Neon).
+2. **Run Flyway migrations** from `db/migrations/` (`V1`–`V4`) with a dedicated migration credential. Never run schema changes from the API process.
+3. **Run the Docker stack** (`api` + `web`) on any VPS/server with HTTPS in front (e.g., Caddy or Nginx reverse proxy).
+4. **Sign a production Android APK / AAB** using a private release keystore kept outside Git, and distribute via GitHub Releases or Google Play.
+5. **Anti-cheat note**: RideOS removes synthetic riding modes from official builds and validates telemetry server-side (`403` for synthetic sources, `400` for implausible sensor values). For competitive leaderboards, pair your server with Google Play Integrity API attestation and per-rider accounts.
+
+---
+
+## Project Structure
+
+```text
+db/migrations/        Immutable Flyway SQL migrations (V1–V4)
+src/Host/RideOS.Api/  .NET 10 minimal API host (health, Intervals, sync)
+src/Modules/Workouts/ .NET modular monolith (Domain, Application, Infrastructure)
+src/workout/          Pure TypeScript workout, FTP, route, analytics & export logic
+src/client/           Angular 21 + Tailwind CSS 4 + Capacitor 9 Android app
+tests/                Deterministic Node test suite (35/35 passing)
+```
+
+---
+
+## Hardware Validation Status
+
+- Automated unit tests (`35/35`), Angular production builds, Capacitor Android sync, `.NET 10` Docker builds, PostgreSQL 18 Flyway migrations (`V1`–`V4`), and live TCX GPS/elevation upload to Strava are verified.
+- Physical **Android + Van Rysel D900** endurance checks (long screen-off rides, BLE reconnect under interference, `0x2AD5` inclination clamping on steep gradients) remain ongoing with v1.0.0 feedback.
+
+---
+
+## License
+
+MIT

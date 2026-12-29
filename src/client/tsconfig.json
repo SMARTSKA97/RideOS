@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target":"ES2022","module":"preserve","moduleResolution":"bundler",
+    "paths":{"@workout/*":["../workout/*"]},"strict":true,"isolatedModules":true,"experimentalDecorators":true,
+    "skipLibCheck":true,"types":[],"resolveJsonModule":true
+  },
+  "angularCompilerOptions":{"strictTemplates":true,"strictInjectionParameters":true},
+  "files":["src/main.ts"]
+}

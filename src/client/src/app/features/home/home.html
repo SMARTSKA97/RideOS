@@ -1,0 +1,154 @@
+<main class="page-enter mx-auto w-full max-w-[820px] px-4 pt-5 pb-28">
+  <div class="mb-4 flex items-end justify-between gap-3">
+    <div>
+      <small class="uppercase text-accent">{{greeting()}}</small>
+      <h1 class="text-3xl font-bold tracking-tight">{{username()}}</h1>
+    </div>
+    <div class="rounded-full border border-line bg-panel px-3 py-1 text-xs font-semibold tabular-nums">
+      <span class="text-accent">{{store.streak()}}</span> <span class="text-muted">streak</span>
+    </div>
+  </div>
+
+  <!-- Phase 5: Minimal weekly goal bar -->
+  <div class="mb-4 rounded-2xl border border-line bg-panel px-4 py-2.5">
+    <div class="mb-1.5 flex items-center justify-between text-[11px] font-semibold">
+      <span class="text-muted">Weekly goal</span>
+      <span class="tabular-nums text-accent">{{goal().completedMinutes}} / {{goal().targetMinutes}} min</span>
+    </div>
+    <div class="h-1.5 overflow-hidden rounded-full bg-canvas">
+      <div class="h-full rounded-full bg-accent transition-all" [style.width.%]="goal().pct"></div>
+    </div>
+  </div>
+
+  <!-- Phase 1: Crash recovery banner when an unfinished checkpoint exists -->
+  @if (store.checkpoint(); as cp) {
+    <section class="mb-4 rounded-[26px] border border-amber-400/60 bg-amber-950/35 p-4">
+      <div class="flex items-center justify-between gap-2">
+        <small class="text-amber-300">RECOVER RIDE</small>
+        <span class="text-xs tabular-nums text-amber-200">{{formatDuration(cp.elapsedSeconds)}}</span>
+      </div>
+      <strong class="mt-1 mb-3 block text-base text-[#f4f7f5]">{{cp.activity.title || 'Unfinished ride'}}</strong>
+      <div class="flex gap-2">
+        @if (cp.activity.rows.length) {
+          <button type="button" class="m3-card flex-1 rounded-full bg-accent py-2.5 text-xs font-bold text-black" (click)="resumeCheckpoint()">Resume</button>
+          <button type="button" class="m3-card rounded-full border border-line bg-control px-3.5 py-2.5 text-xs font-semibold" (click)="recoverCheckpoint()">Save</button>
+        } @else {
+          <p role="alert">This older checkpoint has no recorded seconds. It cannot be saved to history. Discarding it removes any raw sensor packets.</p>
+        }
+        <button type="button" class="m3-card rounded-full border border-line bg-control px-4 py-2.5 text-xs text-muted" (click)="discardCheckpoint()">Discard</button>
+      </div>
+    </section>
+  }
+
+  <!-- Today's scheduled workout (hidden when empty) -->
+  @for (item of todayWorkouts(); track item.id) {
+    <section class="m3-card mb-4 rounded-[26px] border border-accent/60 bg-panel p-5">
+      <div class="flex items-center justify-between gap-2">
+        <small class="text-accent">TODAY</small>
+        <button type="button" class="border-none bg-transparent p-0 text-xs text-muted" (click)="store.removeScheduled(item.id)">Remove</button>
+      </div>
+      <h2 class="mt-1 mb-3 text-2xl">{{item.title}}</h2>
+      <button type="button" class="m3-card w-full rounded-full bg-accent py-3 text-sm font-bold text-black"
+        (click)="startWorkout(item.workout, item.title)">Start</button>
+    </section>
+  }
+
+  <!-- M8 Adaptive next workout pick -->
+  @if (!todayWorkouts().length && adaptivePick(); as pick) {
+    <button type="button"
+      class="m3-card mb-3 flex w-full items-center justify-between gap-3 rounded-[26px] border border-accent/40 bg-panel p-4 text-left"
+      (click)="startWorkout(pick.workout, pick.rec.title)">
+      <div class="min-w-0">
+        <small class="text-accent">RECOMMENDED{{pick.rec.intensityAdjustmentPct ? ' · ' + (pick.rec.intensityAdjustmentPct > 0 ? '+' : '') + pick.rec.intensityAdjustmentPct + '%' : ''}}</small>
+        <strong class="block truncate text-lg text-[#f4f7f5]">{{pick.rec.title}}</strong>
+      </div>
+      <span class="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-black">
+        <svg class="size-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      </span>
+    </button>
+  }
+
+  <!-- Minimal Free Ride card -->
+  <button type="button"
+    class="m3-card mb-6 flex w-full items-center justify-between gap-3 rounded-[26px] border border-line bg-panel p-5 text-left"
+    (click)="openFreeRideModal()">
+    <span class="text-xl font-bold text-[#f4f7f5]">Free Ride</span>
+    <span class="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-black">
+      <svg class="size-5 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+    </span>
+  </button>
+
+  <!-- Minimal Suggested cards -->
+  <div class="mb-3 flex items-center justify-between">
+    <h2 class="my-0 text-lg font-bold">Workouts</h2>
+    <button type="button" class="border-none bg-transparent p-0 text-xs font-semibold text-accent"
+      (click)="nav.go('workouts')">All ›</button>
+  </div>
+  <div class="mb-7 grid grid-cols-2 gap-2.5">
+    @for (item of suggestions(); track item.preset.id) {
+      <button type="button"
+        class="m3-card flex flex-col justify-between rounded-[24px] border border-line bg-panel p-4 text-left"
+        (click)="startWorkout(item.workout, item.preset.name)">
+        <strong class="block text-sm leading-snug text-[#f4f7f5]">{{item.preset.name}}</strong>
+        <div class="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold tabular-nums text-muted">
+          <span class="rounded-lg bg-canvas px-1.5 py-0.5">{{formatDuration(item.metrics.duration)}}</span>
+          <span class="rounded-lg bg-canvas px-1.5 py-0.5 text-accent">IF {{item.metrics.intensityFactor.toFixed(2)}}</span>
+          <span class="rounded-lg bg-canvas px-1.5 py-0.5">{{item.metrics.tss}} TSS</span>
+        </div>
+      </button>
+    }
+  </div>
+
+  <!-- Recent rides -->
+  <div class="mb-3 flex items-center justify-between">
+    <h2 class="my-0 text-lg font-bold">Recent</h2>
+    @if (store.history().length) {
+      <button type="button" class="border-none bg-transparent p-0 text-xs font-semibold text-accent"
+        (click)="nav.go('history')">{{store.history().length}} ›</button>
+    }
+  </div>
+  @if (recentRides().length) {
+    <div class="space-y-2">
+      @for (ride of recentRides(); track ride.id) {
+        @let s = rideSummary(ride);
+        <button type="button"
+          class="m3-card flex w-full items-center justify-between gap-3 rounded-[22px] border border-line bg-panel px-4 py-3.5 text-left"
+          (click)="nav.openRideDetail(ride)">
+          <div class="min-w-0">
+            <strong class="block truncate text-sm text-[#f4f7f5]">{{ride.title || (ride.style || 'Ride')}}</strong>
+            <span class="block text-xs tabular-nums text-muted">{{s.date}} · {{formatDuration(s.seconds)}}</span>
+          </div>
+          <strong class="shrink-0 text-base tabular-nums text-accent">{{s.watts ?? '—'}} W</strong>
+        </button>
+      }
+    </div>
+  } @else {
+    <div class="rounded-[24px] border border-dashed border-line bg-panel/60 p-5 text-center text-xs text-muted">
+      No rides yet
+    </div>
+  }
+</main>
+
+<!-- Minimal Free Ride sheet -->
+<dialog #freeModal aria-labelledby="free-title"
+  class="m-auto w-[min(94%,400px)] rounded-[28px] border border-line bg-panel p-6 text-inherit backdrop:bg-black/70">
+  <form (submit)="$event.preventDefault(); startFreeRide()">
+    <h2 id="free-title" class="mt-0 mb-4 text-2xl font-bold">Free Ride</h2>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="text-xs text-muted">Power (W)
+        <input #fw type="number" min="30" max="1000" required [value]="freeWatts()"
+          (input)="freeWatts.set(fw.valueAsNumber || 100)"
+          class="mt-1 block w-full rounded-2xl border border-line bg-control px-3 py-2.5 text-lg font-bold tabular-nums text-[#f4f7f5]">
+      </label>
+      <label class="text-xs text-muted">Cadence (rpm)
+        <input #fc type="number" min="40" max="140" required [value]="freeCadence()"
+          (input)="freeCadence.set(fc.valueAsNumber || 85)"
+          class="mt-1 block w-full rounded-2xl border border-line bg-control px-3 py-2.5 text-lg font-bold tabular-nums text-[#f4f7f5]">
+      </label>
+    </div>
+    <div class="mt-5 flex gap-2">
+      <button type="button" class="m3-card rounded-full border border-line bg-control px-5 py-3 text-sm" (click)="freeModal.close()">Cancel</button>
+      <button type="submit" class="m3-card flex-1 rounded-full bg-accent py-3 text-sm font-bold text-black">Start</button>
+    </div>
+  </form>
+</dialog>

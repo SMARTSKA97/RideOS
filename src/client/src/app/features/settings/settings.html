@@ -1,0 +1,99 @@
+<div class="flex items-center justify-between gap-3">
+  <h2 id="settings-title">Settings</h2>
+  <form method="dialog"><button autofocus class="rounded-full px-4 py-2 text-xs">Done</button></form>
+</div>
+
+<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Appearance</h3>
+<div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
+  <div class="item">
+    <span>Accent</span>
+    <div class="colors flex" role="group" aria-label="Accent color">
+      @for (name of names; track name) {
+        <button [attr.aria-label]="name" [title]="name" [attr.aria-pressed]="prefs().accent === name"
+          [style.--swatch]="colors[name]" (click)="settings.update({ accent: name })"></button>
+      }
+    </div>
+  </div>
+  <label>Pure black background
+    <input type="checkbox" role="switch" [checked]="prefs().black" (change)="settings.update({ black: !prefs().black })">
+  </label>
+  <label>Reduce motion
+    <input type="checkbox" role="switch" [checked]="prefs().calm" (change)="settings.update({ calm: !prefs().calm })">
+  </label>
+</div>
+
+<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Alerts</h3>
+<div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
+  <label>Hydration reminder
+    <input type="checkbox" role="switch" [checked]="prefs().hydrationReminders" (change)="settings.update({ hydrationReminders: !prefs().hydrationReminders })">
+  </label>
+  @if (prefs().hydrationReminders) {
+    <div class="item">
+      <span class="text-xs text-muted">Every</span>
+      <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel p-1">
+        <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustHydrationMin(-5)">−</button>
+        <span class="min-w-12 text-center text-xs font-bold tabular-nums text-sky-300">{{prefs().hydrationIntervalMin}} m</span>
+        <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustHydrationMin(5)">+</button>
+      </div>
+    </div>
+  }
+  <label>Nutrition reminder
+    <input type="checkbox" role="switch" [checked]="prefs().nutritionReminders" (change)="settings.update({ nutritionReminders: !prefs().nutritionReminders })">
+  </label>
+  @if (prefs().nutritionReminders) {
+    <div class="item">
+      <span class="text-xs text-muted">Every</span>
+      <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel p-1">
+        <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustNutritionMin(-5)">−</button>
+        <span class="min-w-12 text-center text-xs font-bold tabular-nums text-amber-300">{{prefs().nutritionIntervalMin}} m</span>
+        <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustNutritionMin(5)">+</button>
+      </div>
+    </div>
+  }
+  <label>Interval beeps
+    <input type="checkbox" role="switch" [checked]="prefs().audioCues" (change)="settings.update({ audioCues: !prefs().audioCues })">
+  </label>
+  <label>Show upcoming cues
+    <input type="checkbox" role="switch" [checked]="prefs().cues" (change)="settings.update({ cues: !prefs().cues })">
+  </label>
+</div>
+
+<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Ride</h3>
+<div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
+  <label>Auto-pause (3 s stop)
+    <input type="checkbox" role="switch" [checked]="prefs().autoPause" (change)="settings.update({ autoPause: !prefs().autoPause })">
+  </label>
+  <label>Ramp FTP auto-stop
+    <input type="checkbox" role="switch" [checked]="prefs().rampAutoStop" (change)="settings.update({ rampAutoStop: !prefs().rampAutoStop })">
+  </label>
+  <div class="item">
+    <span>Power smoothing</span>
+    <div class="flex gap-1 rounded-full border border-line bg-panel p-1" role="group" aria-label="Power smoothing">
+      @for (s of [1, 3, 10]; track s) {
+        <button type="button" class="rounded-full border-none px-3 py-1.5 text-xs font-bold"
+          [class.bg-accent]="prefs().powerSmoothing === s" [class.text-black]="prefs().powerSmoothing === s"
+          [class.bg-transparent]="prefs().powerSmoothing !== s" [class.text-muted]="prefs().powerSmoothing !== s"
+          (click)="settings.update({ powerSmoothing: s === 1 ? 1 : s === 10 ? 10 : 3 })">{{s}} s</button>
+      }
+    </div>
+  </div>
+  <label>Auto-skip Devices
+    <input type="checkbox" role="switch" [checked]="prefs().autoSkipConnect" (change)="settings.update({ autoSkipConnect: !prefs().autoSkipConnect })">
+  </label>
+  <div class="item">
+    <span>ERG power cap</span>
+    <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel p-1">
+      <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustPowerCap(-25)">−</button>
+      <span class="min-w-14 text-center text-xs font-bold tabular-nums text-[#f4f7f5]">{{prefs().ergPowerCapW}} W</span>
+      <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustPowerCap(25)">+</button>
+    </div>
+  </div>
+</div>
+
+@if (session.locked()) { <p class="text-center text-[13px]">Finish or reset this ride to change speed or restore defaults.</p> }
+<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">About RideOS</h3>
+<button class="about flex w-full items-center justify-between gap-3 rounded-[20px] text-[15px]" (click)="updates.emit()">
+  Release notes &amp; roadmap <span class="text-accent">v{{ version() }} ›</span>
+</button>
+<p class="text-center text-[13px]" role="status">{{ settings.temporary() ? 'Session only' : 'Saved on device' }}</p>
+<button class="reset w-full border-none bg-transparent text-[14px] text-muted" [disabled]="session.locked()" (click)="settings.reset()">Restore defaults</button>

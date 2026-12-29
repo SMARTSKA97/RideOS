@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "cli": {"analytics":false},
+  "projects": {"rideos": {
+    "root":"","sourceRoot":"src","projectType":"application",
+    "architect": {
+      "build":{"builder":"@angular/build:application","options":{
+        "browser":"src/main.ts","index":"src/index.html","styles":["src/styles.css"],
+        "tsConfig":"tsconfig.json","outputPath":"dist/rideos"
+      }},
+      "serve":{"builder":"@angular/build:dev-server","options":{"buildTarget":"rideos:build"}}
+    }
+  }}
+}

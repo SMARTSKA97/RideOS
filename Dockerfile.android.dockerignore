@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/dist
+**/.angular
+**/bin
+**/obj
+**/.gradle
+src/client/android/app/build
+src/client/android/build
+out
+**/.env*

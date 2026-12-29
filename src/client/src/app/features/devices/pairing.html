@@ -1,0 +1,48 @@
+<div class="flex items-center justify-between">
+  <h2 id="pair-title">Connect devices</h2>
+  <form method="dialog"><button [disabled]="d.busy()">Done</button></form>
+</div>
+<div class="my-4 grid grid-cols-2 gap-1 rounded-2xl bg-control p-1">
+  @for (mode of modes; track mode) {
+    <button class="px-1 aria-pressed:bg-accent aria-pressed:text-black" [disabled]="d.busy() || locked()"
+      [attr.aria-pressed]="mode === d.mode()" (click)="d.choose(mode)">{{mode}}</button>
+  }
+</div>
+  @if (d.mode() === 'Smart') {
+    <p>Connect a Bluetooth FTMS trainer. Start pedalling to see its readings. Choose a different power or cadence source below after pairing. Enable supported load control on the ride screen.</p>
+    <button class="w-full bg-accent text-black" (click)="d.pair('trainer')" [disabled]="d.busy()">Find smart trainer</button>
+  } @else {
+    <p>Non-smart trainer · Live speed and cadence are both required. One combined sensor can provide both. Watts require a power meter.</p>
+  }
+  <div class="my-3 grid grid-cols-2 gap-2">
+    <button (click)="d.pair('rotation')" [disabled]="d.busy()">Speed / cadence</button>
+    <button (click)="d.pair('power')" [disabled]="d.busy()">Power meter</button>
+    <button class="col-span-2" (click)="d.pair('heart')" [disabled]="d.busy()">Heart rate · Strap or broadcasting watch</button>
+  </div>
+  @if (d.busy()) { <p role="status">Waiting for Bluetooth…</p> }
+  @if (d.error()) { <p role="alert" class="text-amber-200">{{d.error()}}</p> }
+  @for (sensor of d.sources(); track sensor.id) {
+    <div class="mb-2 flex items-center justify-between gap-2"><span>{{sensor.name}}</span>
+      <button [disabled]="d.busy()" (click)="d.remove(sensor.id)">Disconnect</button></div>
+  }
+  <div class="rounded-2xl bg-control p-3">
+    @for (metric of metrics; track metric) {
+      <label class="mb-2 grid grid-cols-2 items-center gap-2 text-sm">
+        <span>{{labels[metric]}}<br><b>{{display(metric)}}</b></span>
+        <select #choice class="w-full bg-panel p-2" (change)="d.select(metric, choice.value)">
+          @if (unavailable(metric)) { <option selected disabled>Disconnected</option> }
+          <option value="" [selected]="!d.selected()[metric]">None</option>
+          @for (s of d.available(); track s.id) {
+            @if (s.values[metric] !== undefined) {
+              <option [value]="s.id" [selected]="s.id === d.selected()[metric]">{{s.name}}</option>
+            }
+          }
+        </select>
+      </label>
+    }
+    <label class="flex items-center justify-between gap-2 text-sm">Wheel circumference (mm)
+      <input type="number" class="w-20 rounded-lg bg-panel p-2" min="500" max="3000" #wheel
+        [value]="d.wheel()" (change)="wheel.validity.valid && wheel.value && d.wheel.set(wheel.valueAsNumber); wheel.value = d.wheel().toString()">
+    </label>
+  </div>
+  <p role="status">{{d.canRide() ? 'Ready to ride' : 'Waiting for required signals · Pedal to wake sensors'}}</p>

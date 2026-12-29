@@ -1,0 +1,10 @@
+:host{display:block;min-height:100dvh;background:#0c1012;transition:background .22s}
+:host(.black){background:#000}
+:host(.black) dialog{background:#090909}
+dialog{margin:auto;color:inherit;box-sizing:border-box;width:min(94%,460px);max-height:90dvh;padding:24px;overscroll-behavior:contain}
+dialog::backdrop{background:#0009;backdrop-filter:blur(6px)}
+dialog[open]{animation:arrive .28s cubic-bezier(.18,.85,.28,1.1)}
+@keyframes arrive{from{opacity:0;transform:translateY(24px) scale(.975)}}
+@media(max-width:540px){
+  dialog{margin:auto auto 0;width:100%;max-width:100%;border-radius:26px 26px 0 0;padding:18px 18px max(20px,env(safe-area-inset-bottom))}
+}

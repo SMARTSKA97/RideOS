@@ -1,0 +1,146 @@
+<main class="page-enter mx-auto w-full max-w-[820px] px-4 pt-5 pb-28 lg:max-w-[1080px]">
+  @if (detailRide(); as ride) {
+    <div class="mb-4 flex items-center justify-between gap-2">
+      <button type="button" class="rounded-2xl border border-line bg-panel px-4 py-2 text-xs font-semibold" (click)="nav.go('history')">
+        ‹ History
+      </button>
+      <button type="button" class="rounded-2xl border border-line bg-transparent px-3 py-2 text-xs text-muted" (click)="deleteRide(ride)">
+        Delete
+      </button>
+    </div>
+    <small class="text-accent">{{ride.mode.toUpperCase()}} · {{summary(ride).date}}</small>
+    <h1 class="mt-0.5 mb-2 text-2xl">{{ride.title || (ride.style || 'Workout') + ' ride'}}</h1>
+
+    <ride-review [ride]="ride" />
+
+    <section class="mt-4 rounded-3xl border border-line bg-panel p-4">
+      <h2 class="mt-0 mb-3 text-base">Ride again</h2>
+      @if (ride.style === 'Route') {
+        <p>Choose the original route from your route library to ride it again.</p>
+      } @else {
+      <button type="button" class="mb-2 w-full rounded-2xl bg-accent py-3 text-sm font-bold text-black" (click)="startAgain(ride)">
+        Start this workout again
+      </button>
+      }
+      @if (!ride.style || ride.style === 'Workout') {
+      <div class="flex gap-2">
+        <input type="date" #d [value]="scheduleDate()" (change)="scheduleDate.set(d.value)"
+          class="flex-1 rounded-2xl border border-line bg-control px-3 py-2.5 text-sm">
+        <button type="button" class="rounded-2xl border border-line bg-control px-4 py-2.5 text-sm font-semibold" (click)="scheduleAgain(ride)">
+          Schedule
+        </button>
+      </div>
+      }
+      @if (message()) { <p role="status" class="mt-2 mb-0 text-xs text-accent">{{message()}}</p> }
+    </section>
+  } @else {
+    <div class="mb-4 flex items-end justify-between gap-3">
+      <div>
+        <small class="text-accent">ACTIVITY LOG</small>
+        <h1 class="text-3xl tracking-tight">History</h1>
+      </div>
+      <div class="flex gap-1 rounded-full border border-line bg-panel p-0.5 text-xs">
+        <button type="button" class="rounded-full border-none px-3 py-1"
+          [class.bg-accent]="rangeDays() === 7" [class.text-black]="rangeDays() === 7"
+          [class.bg-transparent]="rangeDays() !== 7" (click)="rangeDays.set(7)">7d</button>
+        <button type="button" class="rounded-full border-none px-3 py-1"
+          [class.bg-accent]="rangeDays() === 30" [class.text-black]="rangeDays() === 30"
+          [class.bg-transparent]="rangeDays() !== 30" (click)="rangeDays.set(30)">30d</button>
+      </div>
+    </div>
+
+    <!-- Phase 4: Summary tiles, Personal Records & 28-day heatmap -->
+    @if (store.history().length) {
+      @let sum = summaryStats();
+      <section class="mb-4 rounded-[26px] border border-line bg-panel p-4">
+        <div class="grid grid-cols-5 gap-1.5 text-center">
+          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums text-accent">{{sum.rides}}</strong><span class="text-[10px] text-muted">RIDES</span></div>
+          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{formatDuration(sum.seconds)}}</strong><span class="text-[10px] text-muted">TIME</span></div>
+          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.workKj}}</strong><span class="text-[10px] text-muted">kJ</span></div>
+          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.distanceKm}}</strong><span class="text-[10px] text-muted">KM</span></div>
+          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.elevationM}} m</strong><span class="text-[10px] text-muted">ELEV</span></div>
+        </div>
+        <div class="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
+          @for (pr of prs(); track pr.seconds) {
+            <div class="rounded-xl bg-canvas py-1.5">
+              <strong class="block text-xs tabular-nums text-[#f4f7f5]">{{pr.watts ?? '—'}}</strong>
+              <span class="text-[9px] text-muted">PR {{pr.label}}</span>
+            </div>
+          }
+        </div>
+        <div class="mt-3 grid grid-cols-14 gap-1" aria-label="28-day activity heatmap">
+          @for (cell of heatmap(); track cell.key) {
+            <span class="aspect-square rounded-[4px]" [title]="cell.key"
+              [class.bg-canvas]="cell.lvl === 0"
+              [class.bg-accent/35]="cell.lvl === 1"
+              [class.bg-accent/65]="cell.lvl === 2"
+              [class.bg-accent]="cell.lvl === 3"></span>
+          }
+        </div>
+        <div class="mt-3 flex flex-wrap gap-1.5 border-t border-line pt-3">
+          @for (b of badges(); track b.id) {
+            <span class="rounded-full px-2.5 py-1 text-[10px] font-bold"
+              [class.bg-accent/20]="b.unlocked" [class.text-accent]="b.unlocked"
+              [class.bg-canvas]="!b.unlocked" [class.text-muted]="!b.unlocked">
+              {{b.unlocked ? '★ ' : ''}}{{b.label}}
+            </span>
+          }
+        </div>
+      </section>
+
+      <!-- Priority 5: Long-term Fitness / Fatigue / Form (CTL / ATL / TSB) -->
+      @let fit = fitness();
+      <section class="mb-4 rounded-[26px] border border-line bg-panel p-4">
+        <div class="mb-2 grid grid-cols-4 gap-1.5 text-center">
+          <div class="rounded-xl bg-canvas py-2"><strong class="block text-sm tabular-nums text-sky-300">{{fit.ctl}}</strong><span class="text-[9px] text-muted">CTL</span></div>
+          <div class="rounded-xl bg-canvas py-2"><strong class="block text-sm tabular-nums text-amber-300">{{fit.atl}}</strong><span class="text-[9px] text-muted">ATL</span></div>
+          <div class="rounded-xl bg-canvas py-2"><strong class="block text-sm tabular-nums text-accent">{{fit.tsb >= 0 ? '+' : ''}}{{fit.tsb}}</strong><span class="text-[9px] text-muted">TSB</span></div>
+          <div class="rounded-xl bg-canvas py-2"><strong class="block text-xs text-[#f4f7f5]">{{fit.formLabel}}</strong><span class="text-[9px] text-muted">FORM</span></div>
+        </div>
+        @if (fitnessChart(); as ch) {
+          <svg viewBox="0 0 300 60" preserveAspectRatio="none" class="h-14 w-full rounded-xl bg-canvas p-1" aria-label="42-day fitness and fatigue chart">
+            <polyline [attr.points]="ch.ctl" fill="none" stroke="#7dd3fc" stroke-width="2"/>
+            <polyline [attr.points]="ch.atl" fill="none" stroke="#fcd34d" stroke-width="1.8"/>
+          </svg>
+        }
+      </section>
+    }
+
+    @if (store.history().length) {
+      <div class="space-y-2.5">
+        @for (ride of store.history(); track ride.id) {
+          @let s = summary(ride);
+          <button type="button"
+            class="flex w-full items-center justify-between gap-3 rounded-3xl border border-line bg-panel p-4 text-left"
+            (click)="nav.openRideDetail(ride)">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <strong class="truncate text-base text-[#f4f7f5]">{{ride.title || (ride.style || 'Workout') + ' ride'}}</strong>
+                @if (ride.ftpTest) {
+                  <span class="rounded-full bg-accent/20 px-2 py-0.5 text-[10px] font-bold text-accent uppercase">FTP Test</span>
+                }
+              </div>
+              <span class="mt-0.5 block text-xs text-muted">{{s.date}} · {{ride.mode}} · {{formatDuration(s.seconds)}}</span>
+              <span class="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
+                <span>{{s.work?.toFixed(0) ?? '—'}} kJ</span>
+                @if (s.hr) { <span>{{s.hr}} bpm</span> }
+                @if (s.score !== null) { <span>{{s.score}}% score</span> }
+              </span>
+            </div>
+            <div class="shrink-0 text-right">
+              <strong class="block text-xl tabular-nums text-accent">{{s.watts ?? '—'}} W</strong>
+              <span class="text-[11px] text-muted">avg ›</span>
+            </div>
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="rounded-3xl border border-dashed border-line bg-panel/60 p-8 text-center">
+        <p class="mt-0 mb-4 text-sm text-muted">Your completed and imported rides will appear here.</p>
+        <button type="button" class="rounded-2xl bg-accent px-5 py-3 text-sm font-bold text-black" (click)="nav.go('home')">
+          Start your first ride
+        </button>
+      </div>
+    }
+  }
+</main>

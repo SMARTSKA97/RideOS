@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/.angular
+src/client/android
+.git
+bin
+obj
+**/.env*

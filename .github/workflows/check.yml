@@ -1,0 +1,174 @@
+name: RideOS checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_android:
+        description: Publish the current untagged Android version after checks
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet build -c Release
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+      - working-directory: src/client
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npx cap sync android
+      - name: Check Render container on a custom port
+        run: |
+          docker build -t rideos-api:test .
+          docker run -d --name rideos-check -p 127.0.0.1:15127:15127 -e PORT=15127 rideos-api:test
+          trap 'docker logs rideos-check; docker rm -f rideos-check' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:15127/api/v1/health
+
+  migrations:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: rideos
+          POSTGRES_PASSWORD: disposable
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rideos"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Apply and validate on empty PostgreSQL
+        env:
+          FLYWAY_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/rideos
+          FLYWAY_USER: postgres
+          FLYWAY_PASSWORD: disposable
+        run: bash scripts/migrate.sh
+      - name: Verify telemetry windows
+        run: docker exec -i "${{ job.services.postgres.id }}" psql -X -U postgres -d rideos -v ON_ERROR_STOP=1 < tests/telemetry.sql
+
+  migrate-production:
+    if: github.ref == 'refs/heads/main'
+    needs: [verify, migrations, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: rideos-production-flyway
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Apply and validate pending Neon migrations
+        env:
+          FLYWAY_URL: ${{ secrets.FLYWAY_URL }}
+          FLYWAY_USER: ${{ secrets.FLYWAY_USER }}
+          FLYWAY_PASSWORD: ${{ secrets.FLYWAY_PASSWORD }}
+        run: bash scripts/migrate.sh
+
+  android:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+      - id: version
+        env:
+          PUBLISH_ANDROID: ${{ inputs.publish_android }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/android-release.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK and build release APK
+        working-directory: src/client
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          npm ci
+          npm run android
+          cd android
+          ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+        with:
+          name: unsigned-android
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            src/client/android/app/build/outputs/apk/release/app-release-unsigned.apk
+            release-notes.md
+
+  publish-android:
+    needs: [android, migrate-production]
+    if: github.ref == 'refs/heads/main' && needs.android.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: write
+    concurrency:
+      group: rideos-android-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-android
+      - name: Install signing tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - name: Sign and verify APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAG: ${{ needs.android.outputs.tag }}
+        run: |
+          set -eu
+          umask 077
+          key="$RUNNER_TEMP/rideos.keystore"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${KEYSTORE:?Missing keystore}" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="RideOS-$TAG.apk"
+          "$tools/zipalign" -P 16 -f 4 src/client/android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "${KEY_ALIAS:?Missing alias}" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+      - name: Tag tested commit and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.android.outputs.tag }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "RideOS $TAG" \
+            --notes-file release-notes.md "RideOS-$TAG.apk" "RideOS-$TAG.apk.sha256"

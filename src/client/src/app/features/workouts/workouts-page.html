@@ -1,0 +1,199 @@
+<main class="page-enter mx-auto w-full max-w-[820px] px-4 pt-5 pb-28 lg:max-w-[1080px]">
+  <div class="mb-4 flex items-center justify-between gap-3">
+    <h1 class="my-0 text-3xl font-bold tracking-tight">Workouts</h1>
+    <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel px-3.5 py-1.5">
+      <strong class="text-base leading-none tabular-nums text-accent">{{store.streak()}}</strong>
+      <span class="text-[11px] font-semibold text-muted">streak</span>
+    </div>
+  </div>
+
+  <!-- Smart Adaptive Suggestion -->
+  @if (adaptive(); as rec) {
+    <section class="mb-4 rounded-[24px] border border-accent/40 bg-panel p-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <small class="font-bold text-accent">NEXT SUGGESTION</small>
+            @if (rec.intensityAdjustmentPct !== 0) {
+              <span class="rounded-full bg-control px-2 py-0.5 text-[10px] font-bold tabular-nums text-accent">
+                {{rec.intensityAdjustmentPct > 0 ? '+' : ''}}{{rec.intensityAdjustmentPct}}%
+              </span>
+            }
+          </div>
+          <strong class="mt-0.5 block truncate text-base text-[#f4f7f5]">{{rec.title}}</strong>
+          <p class="mt-0.5 mb-0 text-xs text-muted">{{rec.reason}}</p>
+        </div>
+        <div class="flex shrink-0 flex-col gap-1.5 sm:flex-row">
+          <button type="button" class="m3-card rounded-full border border-line bg-control px-3 py-1.5 text-xs font-semibold text-[#f4f7f5]"
+            (click)="scheduleAdaptive()">Add {{rec.nextSlot.slice(5)}}</button>
+          <button type="button" class="m3-card rounded-full bg-accent px-3.5 py-1.5 text-xs font-bold text-black"
+            (click)="startAdaptive()">Start</button>
+        </div>
+      </div>
+      @if (lastAddedScheduleId()) {
+        <div class="mt-2.5 flex items-center justify-between border-t border-line pt-2 text-[11px]">
+          <span class="text-accent">{{statusMessage()}}</span>
+          <button type="button" class="rounded-full border border-line bg-control px-2.5 py-0.5 text-[11px] font-semibold text-[#f4f7f5]"
+            (click)="undoAdaptiveSchedule()">Undo</button>
+        </div>
+      }
+    </section>
+  }
+
+  <!-- Modern interactive Month Calendar -->
+  <section class="mb-5 rounded-[28px] border border-line bg-panel p-4">
+    <div class="mb-3 flex items-center justify-between">
+      <button type="button" class="m3-card grid size-9 place-items-center rounded-full border border-line bg-control p-0 text-sm"
+        aria-label="Previous month" (click)="monthOffset.update(v => v - 1)">‹</button>
+      <strong class="text-sm font-bold text-[#f4f7f5]">{{monthHeader()}}</strong>
+      <button type="button" class="m3-card grid size-9 place-items-center rounded-full border border-line bg-control p-0 text-sm"
+        aria-label="Next month" (click)="monthOffset.update(v => v + 1)">›</button>
+    </div>
+
+    <div class="mb-1 grid grid-cols-7 text-center text-[10px] font-bold text-muted">
+      @for (w of weekdays; track $index) { <span>{{w}}</span> }
+    </div>
+    <div class="grid grid-cols-7 gap-1">
+      @for (cell of calendarCells(); track $index) {
+        @if (cell) {
+          <button type="button"
+            class="m3-card flex h-10 flex-col items-center justify-center rounded-2xl border p-0 text-xs font-semibold tabular-nums"
+            [class.bg-accent]="cell.isSelected"
+            [class.text-black]="cell.isSelected"
+            [class.border-accent]="cell.isToday || cell.isSelected"
+            [class.border-transparent]="!cell.isToday && !cell.isSelected"
+            [class.bg-transparent]="!cell.isSelected"
+            (click)="scheduleDate.set(cell.key)">
+            <span>{{cell.day}}</span>
+            <span class="mt-0.5 flex h-1 gap-0.5">
+              @if (cell.completed) { <i class="size-1 rounded-full" [class.bg-black]="cell.isSelected" [class.bg-accent]="!cell.isSelected"></i> }
+              @if (cell.scheduled) { <i class="size-1 rounded-full" [class.bg-black]="cell.isSelected" [class.bg-sky-400]="!cell.isSelected"></i> }
+            </span>
+          </button>
+        } @else {
+          <div></div>
+        }
+      }
+    </div>
+
+    @if (selectedDayDone().length || selectedDayScheduled().length) {
+      <div class="mt-3 space-y-2 border-t border-line pt-3">
+        @if (selectedDayDone().length) {
+          <small class="block text-accent">DONE</small>
+          @for (ride of selectedDayDone(); track ride.id) {
+            <button type="button"
+              class="m3-card flex w-full items-center justify-between gap-2 rounded-2xl border border-accent/30 bg-canvas px-3 py-2 text-left text-xs"
+              (click)="nav.openRideDetail(ride)">
+              <strong class="truncate text-sm text-[#f4f7f5]">{{ride.title || (ride.style || 'Ride')}}</strong>
+              <span class="shrink-0 tabular-nums text-accent">{{formatDuration(ride.rows.length)}} ›</span>
+            </button>
+          }
+        }
+        @if (selectedDayScheduled().length) {
+          <small class="block text-sky-300">UPCOMING</small>
+          @for (item of selectedDayScheduled(); track item.id) {
+            <div class="flex items-center justify-between gap-2 rounded-2xl bg-canvas px-3 py-2 text-xs">
+              <strong class="truncate text-sm text-[#f4f7f5]">{{item.title}}</strong>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="m3-card rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-black" (click)="startScheduled(item)">Start</button>
+                <button type="button" class="rounded-full border border-line bg-control px-2.5 py-1.5 text-xs" (click)="store.removeScheduled(item.id)">×</button>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    }
+  </section>
+
+  <!-- Minimal Workout Detail -->
+  @if (detailPlan(); as d) {
+    <section class="page-enter mb-5 rounded-[28px] border border-accent/60 bg-panel p-5">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="my-0 text-xl font-bold">{{d.title}}</h2>
+        <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-xs" (click)="selected.set(null)">×</button>
+      </div>
+
+      <div class="my-4 flex h-24 items-end overflow-hidden rounded-2xl bg-canvas">
+        @for (b of d.plan.blocks; track $index) {
+          <div [style.flex]="b.seconds" class="h-full">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="size-full">
+              <polygon [attr.points]="'0,100 0,' + (96 - 88 * b.target / d.maxWatts) + ' 100,' + (96 - 88 * (b.endTarget ?? b.target) / d.maxWatts) + ' 100,100'"
+                [attr.fill]="b.effort ? 'var(--accent)' : '#56b9ce'"/>
+            </svg>
+          </div>
+        }
+      </div>
+
+      <div class="mb-4 grid grid-cols-4 gap-2 text-center">
+        <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{formatDuration(d.metrics.duration)}}</strong><span class="text-[10px] text-muted">TIME</span></div>
+        <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums text-accent">{{d.metrics.intensityFactor.toFixed(2)}}</strong><span class="text-[10px] text-muted">IF</span></div>
+        <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{d.metrics.np}}</strong><span class="text-[10px] text-muted">NP</span></div>
+        <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{d.metrics.tss}}</strong><span class="text-[10px] text-muted">TSS</span></div>
+      </div>
+
+      <div class="flex gap-2">
+        <button type="button" class="m3-card flex-1 rounded-full bg-accent py-3 text-sm font-bold text-black" (click)="startSelected()">Start</button>
+        <button type="button" class="m3-card rounded-full border border-line bg-control px-4 py-3 text-xs font-semibold" (click)="scheduleSelected()">
+          + {{scheduleDate() === todayKey() ? 'Today' : scheduleDate().slice(5)}}
+        </button>
+      </div>
+      @if (statusMessage()) {
+        <p role="status" class="mt-2 mb-0 text-center text-xs text-accent">Added · {{statusMessage()}}</p>
+      }
+
+      <details class="mt-3">
+        <summary class="cursor-pointer text-xs font-semibold text-muted">{{d.plan.blocks.length}} blocks</summary>
+        <div class="mt-2 max-h-48 space-y-1 overflow-auto">
+          @for (b of d.plan.blocks; track $index) {
+            <div class="flex justify-between gap-2 rounded-xl bg-canvas px-3 py-1.5 text-xs">
+              <span class="truncate">{{b.name}}</span>
+              <span class="shrink-0 tabular-nums text-muted">{{formatDuration(b.seconds)}} · {{b.target}}{{b.endTarget === undefined ? '' : '→' + b.endTarget}} W{{b.rpm ? ' · ' + b.rpm : ''}}</span>
+            </div>
+          }
+        </div>
+      </details>
+    </section>
+  }
+
+  <!-- Category pills -->
+  <div class="mb-3 flex gap-1.5 overflow-x-auto pb-1">
+    @for (cat of categories; track cat.id) {
+      <button type="button" class="m3-card shrink-0 rounded-full border px-4 py-2 text-xs font-semibold"
+        [class.border-accent]="activeCategory() === cat.id"
+        [class.bg-accent]="activeCategory() === cat.id"
+        [class.text-black]="activeCategory() === cat.id"
+        [class.border-line]="activeCategory() !== cat.id"
+        [class.bg-panel]="activeCategory() !== cat.id"
+        (click)="activeCategory.set(cat.id)">{{cat.shortName}}</button>
+    }
+    <button type="button" class="m3-card shrink-0 rounded-full border px-4 py-2 text-xs font-semibold"
+      [class.border-accent]="activeCategory() === 'saved'"
+      [class.bg-accent]="activeCategory() === 'saved'"
+      [class.text-black]="activeCategory() === 'saved'"
+      [class.border-line]="activeCategory() !== 'saved'"
+      [class.bg-panel]="activeCategory() !== 'saved'"
+      (click)="activeCategory.set('saved')">Saved ({{store.templates().length}})</button>
+  </div>
+
+  <!-- Minimal Workouts grid -->
+  @if (categoryWorkouts().length) {
+    <div class="grid grid-cols-2 gap-2.5">
+      @for (w of categoryWorkouts(); track w.id) {
+        <button type="button"
+          class="m3-card flex flex-col justify-between rounded-[24px] border border-line bg-panel p-4 text-left"
+          (click)="openDetail({ title: w.title, category: w.category, workout: w.workout })">
+          <strong class="block text-sm leading-snug text-[#f4f7f5]">{{w.title}}</strong>
+          <div class="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold tabular-nums text-muted">
+            <span class="rounded-lg bg-canvas px-1.5 py-0.5">{{formatDuration(w.metrics.duration)}}</span>
+            <span class="rounded-lg bg-canvas px-1.5 py-0.5 text-accent">IF {{w.metrics.intensityFactor.toFixed(2)}}</span>
+            <span class="rounded-lg bg-canvas px-1.5 py-0.5">{{w.metrics.tss}} TSS</span>
+          </div>
+        </button>
+      }
+    </div>
+  } @else {
+    <div class="rounded-[24px] border border-dashed border-line bg-panel/60 p-6 text-center text-xs text-muted">
+      No saved workouts
+    </div>
+  }
+</main>

@@ -1,0 +1,9 @@
+:host{display:block;margin:16px 0}
+.block-row{display:flex;align-items:center;background:var(--color-panel);border:1px solid var(--color-line);border-radius:12px;margin-bottom:3px}
+.selected{border-color:var(--accent);color:var(--accent)}
+[cdkDragHandle]{padding:8px 12px;cursor:grab;touch-action:none;font-size:20px}
+button{padding:8px 10px;min-height:40px}
+label{font-size:13px;min-width:0}
+input{display:block;padding:8px;background:var(--color-control);width:100%;border-radius:10px;font-size:16px}
+input:invalid{outline:1px solid orange}
+.cdk-drag-placeholder{opacity:.25}

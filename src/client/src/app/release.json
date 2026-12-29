@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "notes": [
+    "Connect smart trainers (FTMS) and Bluetooth speed, cadence, power and heart rate sensors directly from your phone or browser.",
+    "Structured workouts with live ERG/Resistance control, auto-pause, FTP tests (Ramp, Ramp Lite, 20-min, 2×8-min, 60-min) and automatic FTP calculation.",
+    "Import GPX, TCX and FIT routes with automatic trainer slope matching up to your trainer's hardware limit, distance (km) and elevation gain (m) tracking.",
+    "Export rides to Strava and Intervals.icu compatible FIT and TCX files with full GPS maps and elevation profiles.",
+    "Custom workout builder, ZWO/ERG/MRC/FIT workout imports, 42-day Fitness/Fatigue/Form tracking, PRs, streaks, customizable Hydration & Nutrition reminders and modern Material 3 controls."
+  ],
+  "fixes": [
+    "Encrypted on-device storage for personal Intervals.icu and server sync keys.",
+    "Automatic ride recovery checkpoints and low-battery warnings for connected sensors."
+  ],
+  "history": [],
+  "roadmap": {
+    "Now": "RideOS v1.0.0 public launch with real Bluetooth trainer and route training",
+    "Next": "Expanded smart trainer compatibility checks and community feedback",
+    "Later": "Multi-user rider accounts and official signed app attestation",
+    "Exploring": "Automatic weekly calendar planning around target events"
+  }
+}

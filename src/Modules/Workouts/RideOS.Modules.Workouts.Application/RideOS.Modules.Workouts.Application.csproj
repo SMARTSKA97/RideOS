@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../RideOS.Modules.Workouts.Domain/RideOS.Modules.Workouts.Domain.csproj" />
+  </ItemGroup>
+</Project>
