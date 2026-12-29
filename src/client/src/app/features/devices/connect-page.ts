@@ -3,6 +3,7 @@ import { Devices } from './devices';
 import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
 import type { Metric, Mode, Sensor } from '@workout/sensors';
+import type { GattCharacteristicProperties } from '@workout/ble-protocols';
 
 type CardRole = 'trainer' | Metric;
 
@@ -14,6 +15,8 @@ interface SensorCardInfo {
   deviceName: string;
   valueText: string;
   battery?: number;
+  badge?: string;
+  stateText?: string;
 }
 
 @Component({
@@ -27,6 +30,7 @@ export class ConnectPage {
   readonly session = inject(RideSession);
 
   readonly activeSheet = signal<CardRole | null>(null);
+  readonly exportStatus = signal('');
 
   readonly modeOptions = computed<{ id: Mode; label: string }[]>(() => [
     { id: 'Smart', label: 'Smart' },
@@ -51,7 +55,8 @@ export class ConnectPage {
         connected: !!src,
         deviceName: src?.name ?? '',
         valueText: val === undefined ? '—' : `${fmt(val)} ${unit}`,
-        battery: src?.battery
+        battery: src?.battery,
+        badge: src?.badge
       };
     };
 
@@ -65,7 +70,9 @@ export class ConnectPage {
         connected: !!trainer,
         deviceName: trainer?.name ?? '',
         valueText: trainer ? tVal : '—',
-        battery: trainer?.battery
+        battery: trainer?.battery,
+        badge: trainer?.badge,
+        stateText: trainer ? this.d.trainerStateLabel() : undefined
       });
     }
     cards.push(
@@ -93,7 +100,6 @@ export class ConnectPage {
 
   selectMode(mode: Mode) {
     if (this.d.mode() === mode) return;
-    // Allow switching cleanly out of Simulator/paused rides (Item #7).
     if (this.session.started()) this.session.reset();
     void this.d.stopScan();
     this.activeSheet.set(null);
@@ -136,6 +142,38 @@ export class ConnectPage {
     if (info.role === 'speed') return `${(val * 3.6).toFixed(1)} km/h`;
     const unit = info.role === 'watts' ? 'W' : info.role === 'cadence' ? 'rpm' : 'bpm';
     return `${Math.round(val)} ${unit}`;
+  }
+
+  formatProps(props: GattCharacteristicProperties): string {
+    const flags: string[] = [];
+    if (props.read) flags.push('READ');
+    if (props.write) flags.push('WRITE');
+    if (props.writeWithoutResponse) flags.push('WRITE_NO_RESP');
+    if (props.notify) flags.push('NOTIFY');
+    if (props.indicate) flags.push('INDICATE');
+    return flags.length ? flags.join(', ') : 'NONE';
+  }
+
+  formatLastPacket(at: number | null): string {
+    if (at === null) return 'No packets received yet';
+    const ageSec = Math.max(0, (performance.now() - at) / 1000);
+    return `${ageSec.toFixed(1)} s ago`;
+  }
+
+  exportDiagnostics() {
+    try {
+      const json = this.d.exportDiagnosticsJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rideos-ble-diagnostics-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.exportStatus.set('Diagnostics exported locally');
+    } catch {
+      this.exportStatus.set('Could not export diagnostics');
+    }
   }
 
   signalLevel(rssi?: number): number {

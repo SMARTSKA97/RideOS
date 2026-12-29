@@ -9,7 +9,7 @@
   }
 </div>
   @if (d.mode() === 'Smart') {
-    <p>Connect a Bluetooth FTMS trainer. Start pedalling to see its readings. Choose a different power or cadence source below after pairing. Enable supported load control on the ride screen.</p>
+    <p>Connect a compatible Bluetooth smart trainer (FTMS or FE-C over BLE). Start pedalling to see its readings. Choose a different power or cadence source below after pairing. Enable supported load control on the ride screen.</p>
     <button class="w-full bg-accent text-black" (click)="d.pair('trainer')" [disabled]="d.busy()">Find smart trainer</button>
   } @else {
     <p>Non-smart trainer · Live speed and cadence are both required. One combined sensor can provide both. Watts require a power meter.</p>
@@ -22,8 +22,10 @@
   @if (d.busy()) { <p role="status">Waiting for Bluetooth…</p> }
   @if (d.error()) { <p role="alert" class="text-amber-200">{{d.error()}}</p> }
   @for (sensor of d.sources(); track sensor.id) {
-    <div class="mb-2 flex items-center justify-between gap-2"><span>{{sensor.name}}</span>
-      <button [disabled]="d.busy()" (click)="d.remove(sensor.id)">Disconnect</button></div>
+    <div class="mb-2 flex items-center justify-between gap-2">
+      <span>{{sensor.name}} <small class="text-accent">{{sensor.badge}}</small></span>
+      <button [disabled]="d.busy()" (click)="d.remove(sensor.id)">Disconnect</button>
+    </div>
   }
   <div class="rounded-2xl bg-control p-3">
     @for (metric of metrics; track metric) {

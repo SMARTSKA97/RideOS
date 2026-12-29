@@ -1,12 +1,12 @@
 {
   "name": "rideos",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "scripts": {
     "start": "ng serve",
     "build": "ng build",
-    "test": "node --test ../../tests/ride.mjs",
+    "test": "node --test ../../tests/ride.mjs ../../tests/ble-compatibility.mjs",
     "android": "npm run build && cap sync android"
   },
   "dependencies": {

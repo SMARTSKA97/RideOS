@@ -1,20 +1,28 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "notes": [
-    "Connect smart trainers (FTMS) and Bluetooth speed, cadence, power and heart rate sensors directly from your phone or browser.",
-    "Structured workouts with live ERG/Resistance control, auto-pause, FTP tests (Ramp, Ramp Lite, 20-min, 2×8-min, 60-min) and automatic FTP calculation.",
-    "Import GPX, TCX and FIT routes with automatic trainer slope matching up to your trainer's hardware limit, distance (km) and elevation gain (m) tracking.",
-    "Export rides to Strava and Intervals.icu compatible FIT and TCX files with full GPS maps and elevation profiles.",
-    "Custom workout builder, ZWO/ERG/MRC/FIT workout imports, 42-day Fitness/Fatigue/Form tracking, PRs, streaks, customizable Hydration & Nutrition reminders and modern Material 3 controls."
+    "Expanded smart trainer discovery with unfiltered native BLE scanning, application-level classification, 20-second scan window, live RSSI sorting, cancel/scan-again controls, and a Show all BLE toggle.",
+    "Added shared TrainerAdapter abstraction with FTMS, FE-C over BLE (Tacx-style transport for FEC1/FEC2/FEC3), and Read-Only CPS/CSC/HR fallbacks on a single BLE connection.",
+    "Added pure TypeScript FE-C over BLE framing, checksum validation, telemetry decoding (pages 16, 17, 25, 54, 71, 80, 81), and control encoding (pages 48, 49, 50, 51, 55, 70).",
+    "Added collapsible Bluetooth diagnostics on the Devices screen with protocol badges, differentiated connection states, characteristic properties, device metadata, command status, and optional local JSON log export."
   ],
   "fixes": [
-    "Encrypted on-device storage for personal Intervals.icu and server sync keys.",
-    "Automatic ride recovery checkpoints and low-battery warnings for connected sensors."
+    "Removed the requirement that smart trainers advertise FTMS (0x1826) before appearing in Android BLE scan results (supports trainers such as Van Rysel D900 pending physical validation).",
+    "Strengthened disconnect and stop safety: invalidated pending commands, avoided automatic high-load restoration on reconnect, and never claimed unconfirmed physical resistance release.",
+    "Added explicit BLUETOOTH_CONNECT permission alongside BLUETOOTH_SCAN (neverForLocation) in AndroidManifest.xml."
   ],
-  "history": [],
+  "history": [
+    {
+      "version": "1.0.0",
+      "title": "Public launch",
+      "notes": [
+        "Initial public release with FTMS smart trainers, classic sensors, structured workouts, FTP tests, routes, FIT/TCX exports, analytics, and optional PostgreSQL sync."
+      ]
+    }
+  ],
   "roadmap": {
-    "Now": "RideOS v1.0.0 public launch with real Bluetooth trainer and route training",
-    "Next": "Expanded smart trainer compatibility checks and community feedback",
+    "Now": "RideOS v1.1.0 smart trainer compatibility, FE-C over BLE candidate support, and BLE diagnostics (physical Van Rysel D900 validation pending)",
+    "Next": "Physical Android + Van Rysel D900 packet, command status, and endurance validation",
     "Later": "Multi-user rider accounts and official signed app attestation",
     "Exploring": "Automatic weekly calendar planning around target events"
   }

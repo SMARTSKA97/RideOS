@@ -1,153 +1,245 @@
 import { Injectable, signal } from '@angular/core';
-import { BleClient, numberToUUID } from '@capacitor-community/bluetooth-le';
-import { controlPacket, range, type Capabilities, type Target } from '@workout/control';
+import { BleClient } from '@capacitor-community/bluetooth-le';
+import {
+  emptyCapabilities,
+  type GattServiceInfo,
+  type ProtocolKind,
+  type TrainerCapabilities
+} from '@workout/ble-protocols';
+import type { Capabilities, Target } from '@workout/control';
+import {
+  selectTrainerAdapter,
+  type BleTransport,
+  type TelemetryReading,
+  type TrainerAdapter,
+  type TrainerAdapterMetadata
+} from '@workout/trainer-adapter';
 
-const ftms = numberToUUID(0x1826);
-const point = numberToUUID(0x2ad9);
+export const capacitorBleTransport: BleTransport = {
+  read: (deviceId, service, characteristic) => BleClient.read(deviceId, service, characteristic),
+  write: (deviceId, service, characteristic, value, timeoutMs = 3000) =>
+    BleClient.write(deviceId, service, characteristic, value, { timeout: timeoutMs }),
+  writeWithoutResponse: (deviceId, service, characteristic, value) =>
+    BleClient.writeWithoutResponse(deviceId, service, characteristic, value),
+  startNotifications: (deviceId, service, characteristic, callback) =>
+    BleClient.startNotifications(deviceId, service, characteristic, callback),
+  stopNotifications: (deviceId, service, characteristic) =>
+    BleClient.stopNotifications(deviceId, service, characteristic)
+};
 
-@Injectable({providedIn:'root'})
+@Injectable({ providedIn: 'root' })
 export class TrainerControl {
   readonly capabilities = signal<Capabilities>({});
+  readonly typedCapabilities = signal<TrainerCapabilities>(emptyCapabilities());
+  readonly protocol = signal<ProtocolKind>('unsupported');
+  readonly metadata = signal<TrainerAdapterMetadata>({});
+  readonly lastCommandStatus = signal('');
+  readonly lastPacketAt = signal<number | null>(null);
   readonly enabled = signal(false);
   readonly active = signal(false);
   readonly busy = signal(false);
   readonly failure = signal('');
   readonly applied = signal('');
+  readonly controlInterrupted = signal(false);
+
   private id = '';
   private generation = 0;
   private nextWrite = 0;
-  private last?: number;
-  private lastType?: Target;
-  private response?: (data?: DataView) => void;
+  private adapter?: TrainerAdapter;
   private pending: Promise<void> = Promise.resolve();
+  private onDiagnostic?: (event: string) => void;
 
-  async inspect(id: string) {
+  setDiagnosticLogger(logger: (event: string) => void) {
+    this.onDiagnostic = logger;
+  }
+
+  async inspect(
+    id: string,
+    services: GattServiceInfo[],
+    onTelemetry?: (reading: TelemetryReading) => void
+  ): Promise<{ protocol: ProtocolKind; capabilities: TrainerCapabilities }> {
+    if (this.adapter && this.id && this.id !== id) {
+      await this.adapter.dispose().catch(() => {});
+    }
     this.id = id;
+    this.generation++;
     this.failure.set('');
-    const caps: Capabilities = {};
-    const read = (uuid: number) => BleClient.read(id,ftms,numberToUUID(uuid));
+    this.controlInterrupted.set(false);
+    this.applied.set('');
+    this.lastCommandStatus.set('');
+    this.nextWrite = 0;
+
+    const adapter = selectTrainerAdapter(capacitorBleTransport, id, services, {
+      onControlInterrupted: reason => {
+        if (this.id !== id) return;
+        this.fail(reason);
+      },
+      onDiagnosticsEvent: event => {
+        this.onDiagnostic?.(event);
+      }
+    });
+    this.adapter = adapter;
+    this.protocol.set(adapter.protocol);
+
     try {
-      const flags = (await read(0x2acc)).getUint32(4,true);
-      if (flags & 8) {
-        const power = await read(0x2ad8).then(range).catch(() => undefined);
-        if (power && power.min >= 0 && power.min <= 100 && power.step <= 25) caps.power = power;
+      await adapter.connect();
+      const caps = await adapter.discoverCapabilities();
+      if (this.id !== id) {
+        await adapter.dispose().catch(() => {});
+        return { protocol: adapter.protocol, capabilities: caps };
       }
-      if (flags & 4) {
-        const resistance = await read(0x2ad6).then(range).catch(() => undefined);
-        if (resistance && resistance.min >= 0) caps.resistance = resistance;
-      }
-      if (flags & 8192) {
-        // FTMS Supported Inclination Range (0x2AD5) uses 0.1% units; convert to 0.01% units for 0x11 simulation packets.
-        const incl = await read(0x2ad5).then(range).catch(() => undefined);
-        caps.grade = incl
-          ? { min: incl.min * 10, max: incl.max * 10, step: Math.max(1, incl.step * 10) }
-          : { min: -1000, max: 2000, step: 10 };
-      }
-      if (this.id !== id || !Object.keys(caps).length) return;
-      await BleClient.startNotifications(id,ftms,point,data => {
-        if (this.id === id) this.response?.(data);
+      this.typedCapabilities.set(caps);
+      this.capabilities.set(caps.ranges);
+      this.metadata.set({ ...adapter.metadata });
+      this.lastCommandStatus.set(adapter.lastCommandStatus);
+
+      await adapter.subscribeTelemetry(reading => {
+        if (this.id !== id) return;
+        this.lastPacketAt.set(reading.at);
+        this.metadata.set({ ...adapter.metadata });
+        if (adapter.lastCommandStatus) this.lastCommandStatus.set(adapter.lastCommandStatus);
+        onTelemetry?.(reading);
       });
-      await BleClient.startNotifications(id,ftms,numberToUUID(0x2ada), data => {
-        if (id !== this.id || !this.active() || !data.byteLength) return;
-        // Reset, user stop, safety stop and control permission loss interrupt the ride.
-        if ([1,2,3,255].includes(data.getUint8(0))) this.fail();
-      }).catch(() => {});
-      if (this.id === id) this.capabilities.set(caps);
-    } catch { /* Read-only trainer. */ }
+
+      this.metadata.set({ ...adapter.metadata });
+      this.lastCommandStatus.set(adapter.lastCommandStatus);
+      return { protocol: adapter.protocol, capabilities: caps };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Service inspection failed';
+      this.onDiagnostic?.(`Adapter inspect error: ${msg}`);
+      this.lastCommandStatus.set(msg);
+      return { protocol: adapter.protocol, capabilities: emptyCapabilities() };
+    }
   }
 
   disconnect(id: string) {
     if (id !== this.id) return;
-    if (this.active() || this.busy()) this.fail();
+    const wasActiveOrBusy = this.active() || this.busy();
+    const adapter = this.adapter;
     this.id = '';
+    this.adapter = undefined;
     this.generation++;
-    this.response?.();
+    if (wasActiveOrBusy) {
+      this.fail('Trainer disconnected while control was active. Stop pedalling if needed. Physical resistance may remain.');
+    }
     this.busy.set(false);
     this.active.set(false);
     this.enabled.set(false);
     this.capabilities.set({});
+    this.typedCapabilities.set(emptyCapabilities());
+    this.protocol.set('unsupported');
     this.applied.set('');
-  }
-
-  private async send(bytes: number[]) {
-    const id = this.id;
-    if (!id) throw Error('Disconnected');
-    // Install the indication listener before writing, including on fast local links.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const indication = new Promise<void>((resolve,reject) => {
-      timer = setTimeout(() => reject(Error('No control response')),3000);
-      this.response = data => {
-        if (data && data.byteLength >= 3 && data.getUint8(0) === 128 && data.getUint8(1) !== bytes[0]) return;
-        if (data && data.byteLength >= 3 && data.getUint8(0) === 128 && data.getUint8(2) === 1) resolve();
-        else reject(Error('Control rejected'));
-      };
-    });
-    try {
-      await Promise.all([indication, BleClient.write(id,ftms,point,new DataView(Uint8Array.from(bytes).buffer),{timeout:3000})]);
-    } finally {
-      clearTimeout(timer);
-      this.response = undefined;
+    this.lastCommandStatus.set('Disconnected');
+    if (adapter) {
+      void adapter.disconnect().catch(() => {});
     }
   }
 
-  private fail() {
-    this.failure.set('Trainer control interrupted. Stop pedalling if needed. The last load may remain. Reconnect before using control again.');
+  private fail(message = 'Trainer control interrupted. Stop pedalling if needed. The last load may remain. Reconnect before using control again.') {
+    this.failure.set(message);
+    this.controlInterrupted.set(true);
     this.enabled.set(false);
+    this.active.set(false);
+    this.applied.set('');
     this.capabilities.set({});
+    this.lastCommandStatus.set(message);
   }
 
-  async acquire() {
+  async acquire(): Promise<boolean> {
     this.failure.set('');
-    if (!this.enabled() || this.busy() || !this.id) return false;
+    this.controlInterrupted.set(false);
+    if (!this.enabled() || this.busy() || !this.id || !this.adapter) return false;
     this.busy.set(true);
     const generation = ++this.generation;
-    const start = async () => {
-      await this.send([0]);
-      if (this.generation !== generation) return;
-      this.active.set(true);
-      await this.send([7]);
-      this.nextWrite = 0;
-      this.last = this.lastType = undefined;
-    };
-    this.pending = start().catch(() => this.fail());
+    const adapter = this.adapter;
+
+    let ok = false;
+    this.pending = adapter.acquireControl()
+      .then(result => {
+        if (generation !== this.generation) return;
+        ok = result;
+        if (result) {
+          this.active.set(true);
+          this.nextWrite = 0;
+          this.lastCommandStatus.set(adapter.lastCommandStatus || 'Control acquired');
+        } else {
+          this.fail(adapter.lastCommandStatus || 'Control rejected by trainer.');
+        }
+      })
+      .catch(err => {
+        if (generation !== this.generation) return;
+        this.fail(err instanceof Error ? err.message : 'Control acquisition failed.');
+      });
+
     await this.pending;
     if (generation !== this.generation) return false;
     this.busy.set(false);
-    if (this.failure()) { this.stop(); return false; }
+    if (!ok || this.failure()) {
+      this.stop();
+      return false;
+    }
     return true;
   }
 
   set(type: Target, target: number, powerCap = 300) {
-    if (this.failure() || !this.active() || this.busy() || performance.now() < this.nextWrite) return;
+    if (this.failure() || !this.active() || this.busy() || !this.adapter || performance.now() < this.nextWrite) return;
     const limits = this.capabilities()[type];
-    if (!limits) { this.fail(); this.stop(); return; }
-    const {raw,bytes} = controlPacket(type,target,limits,this.lastType === type ? this.last : undefined, powerCap);
-    if (type === this.lastType && this.last === raw) return;
+    if (!limits) {
+      this.fail('Requested control mode is not supported by this trainer.');
+      this.stop();
+      return;
+    }
+
     this.busy.set(true);
     const generation = this.generation;
+    const adapter = this.adapter;
     this.nextWrite = performance.now() + 1000;
-    this.pending = this.send(bytes).then(() => {
-      if (generation !== this.generation) return;
-      this.last = raw;
-      this.lastType = type;
-      this.applied.set(type === 'power' ? raw + ' W' : type === 'grade' ? raw/100 + '%' : 'Level ' + raw/10);
-    }).catch(() => this.fail()).finally(() => {
-      if (this.generation === generation) this.busy.set(false);
-    });
+
+    const call = type === 'power'
+      ? adapter.setTargetPower(target, powerCap)
+      : type === 'grade'
+        ? adapter.setSimulationGrade(target)
+        : adapter.setResistance(target);
+
+    this.pending = call
+      .then(res => {
+        if (generation !== this.generation) return;
+        this.lastCommandStatus.set(adapter.lastCommandStatus || res.status || '');
+        if (res.ok) {
+          if (res.applied) this.applied.set(res.applied);
+        } else {
+          this.fail(res.error || 'Trainer rejected command.');
+        }
+      })
+      .catch(err => {
+        if (generation !== this.generation) return;
+        this.fail(err instanceof Error ? err.message : 'Control command failed.');
+      })
+      .finally(() => {
+        if (this.generation === generation) this.busy.set(false);
+      });
   }
 
   stop() {
     if (!this.active() && !this.busy()) return;
     const generation = ++this.generation;
     const id = this.id;
+    const adapter = this.adapter;
     this.active.set(false);
     this.applied.set('');
     this.busy.set(true);
-    this.pending = this.pending.then(async () => {
-      if (!id || this.id !== id || generation !== this.generation) return;
-      await this.send([8,1]);
-    }).catch(() => this.fail()).finally(() => {
-      if (generation === this.generation) this.busy.set(false);
-    });
+
+    this.pending = this.pending
+      .then(async () => {
+        if (!id || this.id !== id || generation !== this.generation || !adapter) return;
+        await adapter.stop();
+        this.lastCommandStatus.set(adapter.lastCommandStatus || 'Stop sent');
+      })
+      .catch(() => {
+        this.lastCommandStatus.set('Stop unconfirmed (physical load may remain)');
+      })
+      .finally(() => {
+        if (generation === this.generation) this.busy.set(false);
+      });
   }
 }
