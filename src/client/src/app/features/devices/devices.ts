@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Settings } from '../../core/settings';
 import { TrainerControl } from './trainer-control';
 import { Subject } from 'rxjs';
-import { Decoder, ready, services as sensorServices, type Metric, type Mode, type Sensor, type Values } from '@workout/sensors';
+import { resolveSource, metricState, validReading, Decoder, ready, services as sensorServices, type Metric, type Mode, type Sensor, type Values } from '@workout/sensors';
 import {
   BLE_UUIDS,
   classifyAdvertisement,
@@ -149,7 +149,8 @@ export class Devices implements OnDestroy {
   private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private subscribedChars = new Map<string, Set<string>>();
   private scanInFlight = false;
-  private readonly now = signal(performance.now());
+  private readonly manual: Partial<Record<Metric, string>> = {};
+  readonly now = signal(performance.now());
   private readonly timer = setInterval(() => this.now.set(performance.now()), 500);
 
   readonly available = computed(() =>
@@ -160,7 +161,7 @@ export class Devices implements OnDestroy {
     const result: Values = {};
     for (const m of metrics) {
       const s = this.available().find(src => src.id === this.selected()[m]);
-      if (s && this.now() - (s.seen[m] ?? -Infinity) < 4000) result[m] = s.values[m];
+      if (s && metricState(m, s.id, s, this.now()) === 'Receiving data') result[m] = s.values[m];
     }
     return result;
   });
@@ -265,16 +266,27 @@ export class Devices implements OnDestroy {
     this.control.enabled.set(false);
     this.mode.set(mode);
     this.error.set('');
-    const selection: Partial<Record<Metric, string>> = {};
-    for (const m of metrics) {
-      const matches = this.available().filter(s => s.values[m] !== undefined);
-      const best = matches.find(s => s.kind === 'trainer') ?? matches[0];
-      if (best) selection[m] = best.id;
+    this.assignSources();
+  }
+
+  private assignSources() {
+    const sources = this.available();
+    const selection = { ...this.selected() };
+    let changed = false;
+    for (const metric of metrics) {
+      const eligible = (id?: string) => id && !this.sources().some(s =>
+        s.id === id && s.kind === 'trainer' && this.mode() !== 'Smart') ? id : undefined;
+      const next = resolveSource(metric, sources, eligible(selection[metric]), eligible(this.manual[metric]));
+      if (next !== selection[metric]) {
+        changed = true;
+        selection[metric] = next;
+      }
     }
-    this.selected.set(selection);
+    if (changed) this.selected.set(selection);
   }
 
   select(metric: Metric, id: string) {
+    this.manual[metric] = id;
     this.selected.update(s => ({ ...s, [metric]: id }));
   }
 
@@ -346,7 +358,7 @@ export class Devices implements OnDestroy {
       this.busy.set(true);
       const optional = Array.from(new Set([...kinds.map(uuid), ...OPTIONAL_BLE_SERVICES]));
       const device = kind === 'trainer'
-        ? await BleClient.requestDevice({ acceptAllDevices: true, optionalServices: optional })
+        ? await BleClient.requestDevice({ optionalServices: optional })
         : await BleClient.requestDevice({ services: [uuid(kind)], optionalServices: optional });
       await this.connectDevice(kind, device.deviceId, device.name || kind, []);
     } catch (err) {
@@ -390,23 +402,28 @@ export class Devices implements OnDestroy {
     if (!source || !Object.keys(values).length) return;
 
     const seen = { ...source.seen };
-    const readings: Values = {};
+    const accepted: Values = {};
     for (const m of metrics) {
-      if (values[m] === undefined) continue;
+      const value = values[m];
+      if (!validReading(m, value)) continue;
       seen[m] = at;
-      const selected = this.selected()[m];
-      if (selected === undefined && this.available().includes(source)) this.select(m, id);
-      if (this.selected()[m] === id) readings[m] = values[m];
+      accepted[m] = value;
     }
+    if (!Object.keys(accepted).length) return;
     this.sources.update(all =>
       all.map(s => s.id === id ? {
         ...s,
         seen,
-        values: { ...s.values, ...values },
+        values: { ...s.values, ...accepted },
         state: s.state === 'waiting-telemetry' ? 'telemetry-available' : s.state,
         lastPacketAt: at
       } : s)
     );
+    this.assignSources();
+    const readings: Values = {};
+    for (const m of metrics) {
+      if (accepted[m] !== undefined && this.selected()[m] === id) readings[m] = accepted[m];
+    }
     if (Object.keys(readings).length) {
       this.packets.next({ at, source: sourceLabel, values: readings });
     }
@@ -542,6 +559,8 @@ export class Devices implements OnDestroy {
         await subscribeStandard('heart').catch(() => {});
       } else {
         await subscribeStandard(kind);
+        if (!subs.size) throw Error('Required sensor characteristic unavailable.');
+        this.assignSources();
       }
 
       connecting = '';
@@ -551,8 +570,18 @@ export class Devices implements OnDestroy {
     }
   }
 
+  private releaseSelection(id: string) {
+    const next = { ...this.selected() };
+    for (const m of metrics) {
+      if (this.manual[m] === id) delete this.manual[m];
+      if (next[m] === id) delete next[m];
+    }
+    this.selected.set(next);
+  }
+
   async remove(id: string) {
     this.manualDisconnects.add(id);
+    this.releaseSelection(id);
     const pending = this.reconnectTimers.get(id);
     if (pending) {
       clearTimeout(pending);
@@ -561,6 +590,7 @@ export class Devices implements OnDestroy {
     this.reconnectionAttempts.set(0);
     if (this.reconnecting()) this.reconnecting.set('');
     this.forget(id);
+    this.assignSources();
     await BleClient.disconnect(id).catch(() => {});
     this.logEvent('Device manually disconnected.');
   }

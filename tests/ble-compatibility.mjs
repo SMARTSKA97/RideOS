@@ -227,7 +227,7 @@ test('14. Missing versus measured zero in FE-C pages 16 & 25', () => {
   const p16Zero = parseFecPage(Uint8Array.from([16, 25, 0, 0, 0x00, 0x00, 0xff, 0x20]));
   assert.deepEqual(fecPageToValues(p16Zero), { speed: 0 });
   // Page 16: speed = 0xFFFF (missing), HR = 145
-  const p16Miss = parseFecPage(Uint8Array.from([16, 25, 0, 0, 0xff, 0xff, 145, 0x20]));
+  const p16Miss = parseFecPage(Uint8Array.from([16, 25, 0, 0, 0xff, 0xff, 145, 0x21]));
   assert.deepEqual(fecPageToValues(p16Miss), { hr: 145 });
   // Page 25: cadence = 0 (measured zero), power = 0xFFF (missing)
   const p25ZeroCad = parseFecPage(Uint8Array.from([25, 1, 0, 0, 0, 0xff, 0x0f, 0]));
@@ -354,4 +354,76 @@ test('28. Existing FIT and TCX export regression with FE-C-style telemetry', () 
   };
   assert.ok(fit(activity).byteLength > 0);
   assert.match(tcx(activity), /<TrainingCenterDatabase/);
+});
+
+import { Decoder as SensorDecoder, resolveSource, metricState, validReading } from '../src/workout/sensors.ts';
+
+const trainerSource = { id: 'trainer', kind: 'trainer', values: {}, seen: {} };
+const relay = { ...trainerSource, values: {hr: 132}, seen: {hr: 10} };
+const watch = { id: 'watch', kind: 'heart', values: {}, seen: {} };
+
+test('connecting a trainer does not assign any metric until measured, including HR', () => {
+  for (const metric of ['watts', 'cadence', 'speed', 'hr']) {
+    assert.equal(resolveSource(metric, [trainerSource]), undefined);
+    assert.equal(metricState(metric, undefined, undefined, 0), 'Unpaired');
+  }
+  const spinning = {...trainerSource, values: {watts: 0, cadence: 0, speed: 0}};
+  for (const metric of ['watts', 'cadence', 'speed']) {
+    assert.equal(resolveSource(metric, [spinning]), 'trainer');
+    assert.equal(metricState(metric, 'trainer', {...spinning, seen: {[metric]: 0}}, 0), 'Receiving data');
+  }
+  assert.equal(resolveSource('hr', [spinning]), undefined);
+});
+
+test('FE-C page 16 requires a declared HR source and a valid measurement', () => {
+  for (const source of [0, 1, 2, 3]) {
+    for (const bpm of [0, 130, 255]) {
+      const page = parseFecPage(Uint8Array.of(16, 25, 1, 2, 0, 0, bpm, 0x2c | source));
+      const data = fecPageToValues(page);
+      assert.equal(data.hr, source && bpm === 130 ? bpm : undefined);
+      assert.equal(data.speed, 0);
+    }
+  }
+});
+
+test('FTMS and Bluetooth HR reject missing, sentinel and no-contact readings', () => {
+  const decode = (kind, ...bytes) => new SensorDecoder().read(kind, new DataView(Uint8Array.from(bytes).buffer), 0, 2100);
+  for (const bpm of [0, 255]) {
+    assert.deepEqual(decode('trainer', 0, 2, 0, 0, bpm), {speed: 0});
+    assert.deepEqual(decode('heart', 0, bpm), {});
+  }
+  assert.deepEqual(decode('trainer', 0, 0, 0, 0, 130), {speed: 0});
+  assert.deepEqual(decode('trainer', 0, 2, 0, 0, 130), {speed: 0, hr: 130});
+  assert.deepEqual(decode('heart', 4, 130), {});
+  assert.deepEqual(decode('heart', 1, 255, 255), {});
+  assert.deepEqual(decode('heart', 6, 130), {hr: 130});
+  for (const value of [undefined, NaN, Infinity, 0, -1, 255, 256]) assert.equal(validReading('hr', value), false);
+});
+
+test('independent HR takes priority in either pairing order without taking trainer power', () => {
+  const bike = {...relay, values: {...relay.values, watts: 180}};
+  assert.equal(resolveSource('hr', [bike]), 'trainer');
+  for (const pair of [[bike, watch], [watch, bike]]) {
+    assert.equal(resolveSource('hr', pair), 'watch');
+    assert.equal(resolveSource('hr', pair, 'trainer'), 'watch');
+    assert.equal(resolveSource('hr', pair, 'watch'), 'watch');
+    assert.equal(resolveSource('watts', pair), 'trainer');
+  }
+});
+
+test('manual choices survive competing packets and unexpected disconnects', () => {
+  assert.equal(resolveSource('hr', [relay, watch], 'watch', 'trainer'), 'trainer');
+  assert.equal(resolveSource('hr', [relay], 'watch'), 'watch');
+  assert.equal(resolveSource('hr', [relay], 'watch', 'watch'), 'watch');
+  for (const metric of ['watts', 'cadence', 'speed']) {
+    assert.equal(resolveSource(metric, [trainerSource], 'trainer', 'override'), 'override');
+  }
+});
+
+test('metric freshness is independent of other packets and recovers on new data', () => {
+  assert.equal(metricState('hr', 'watch', watch, 0), 'Awaiting data');
+  assert.equal(metricState('hr', 'watch', undefined, 0), 'Signal lost');
+  assert.equal(metricState('hr', 'trainer', relay, 4009), 'Receiving data');
+  assert.equal(metricState('hr', 'trainer', {...relay, seen: {hr: 10, watts: 4010}}, 4010), 'Signal lost');
+  assert.equal(metricState('hr', 'trainer', {...relay, seen: {hr: 4020}}, 4020), 'Receiving data');
 });

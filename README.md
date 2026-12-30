@@ -1,6 +1,6 @@
 # RideOS
 
-**RideOS v1.1.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
+**RideOS v1.2.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
 
 It connects directly to real Bluetooth cycling hardware — **Smart trainers (FTMS and FE-C over BLE candidate support)** and **Classic speed, cadence, power, and heart rate sensors** — with structured workouts, FTP tests, GPX/TCX/FIT routes, Strava/Intervals.icu compatible exports, and optional self-hosted cloud sync.
 
@@ -130,10 +130,12 @@ tests/                Deterministic Node test suite (35/35 passing)
 ## Hardware Validation Status
 
 - Automated unit tests (`ride.mjs` + `ble-compatibility.mjs`), protocol decoding/encoding, adapter selection, safety invariants, Angular production build, Capacitor Android sync, `.NET 10` build, and live TCX GPS/elevation upload to Strava are tracked in CI/handoff checks.
-- **Physical Van Rysel D900 (`VANRYSEL-HT-5009`) compatibility**: nRF Connect confirmed GATT services (`0x1818`, `0x1816`, `0x180A`, `0xFE59`, `6e40fec1-...` with `fec2` NOTIFY and `fec3` WRITE/WRITE_WITHOUT_RESPONSE, Nordic UART `6e400001-...`, proprietary `8ce5cc01-...`) with FTMS `0x1826` absent. FE-C over BLE support is implemented as a **strong candidate pending physical Android packet, command status, and resistance control validation**.
+- **Physical Van Rysel D900 (`VANRYSEL-HT-5009`) compatibility**: nRF Connect confirmed GATT services (`0x1818`, `0x1816`, `0x180A`, `0xFE59`, `6e40fec1-...` with `fec2` NOTIFY and `fec3` WRITE/WRITE_WITHOUT_RESPONSE, Nordic UART `6e400001-...`, proprietary `8ce5cc01-...`) with FTMS `0x1826` absent. The rider reports a short physical ride with D900 telemetry, Amazfit T-Rex 3 HR and a successful Strava import. Trainer command effects and long-duration reliability still require validation.
 - DFU (`0xFE59`), Nordic UART (`6e400001-...`), and proprietary characteristics (`8ce5cc01-...`) are never accessed automatically.
 
 ## Handoff Log
+
+- **v1.2.0 candidate** — [Release plan and physical acceptance checks](ROADMAP.md). Metric cards follow selected sources. External HR takes precedence over automatic relay assignment. FE-C source flags, stale readings, measured zeros and manual overrides have regression coverage. Clean install, 62 tests and Angular build passed. Repeat the two-device check on the release candidate before publishing.
 
 - **v1.1.0** — Smart trainer compatibility & BLE discovery fix: unfiltered native scanning with app-level classification, 20 s scan with cancel/show-all toggle, `TrainerAdapter` abstraction (`FTMS`, `FE-C BLE`, `ReadOnly`), pure TS FE-C codec (`src/workout/fec-ble.ts`), BLE diagnostics panel with local JSON export, `BLUETOOTH_CONNECT` manifest permission, and 28 new deterministic BLE compatibility scenarios. Physical Van Rysel D900 validation remains pending.
 

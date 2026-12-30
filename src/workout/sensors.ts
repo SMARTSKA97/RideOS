@@ -80,3 +80,37 @@ export class Decoder {
     return v;
   }
 }
+
+export interface MetricSource {
+  id: string;
+  kind: Sensor;
+  values: Values;
+  seen: Values;
+}
+
+export function validReading(metric: Metric, value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) &&
+    (metric === 'hr' ? Number.isInteger(value) && value > 0 && value < 255 : value >= 0);
+}
+
+export function metricState(metric: Metric, selected: string | undefined, source: MetricSource | undefined, now: number) {
+  if (!selected) return 'Unpaired';
+  if (!source || source.id !== selected) return 'Signal lost';
+  const at = source.seen[metric];
+  if (at === undefined || !validReading(metric, source.values[metric])) return 'Awaiting data';
+  return now - at < 4000 ? 'Receiving data' : 'Signal lost';
+}
+
+// A subscription to a dedicated sensor can wait for data. A trainer must prove each metric.
+export function resolveSource(metric: Metric, sources: readonly MetricSource[], current?: string, manual?: string) {
+  if (manual) return manual;
+  const previous = sources.find(s => s.id === current);
+  if (metric === 'hr' && (!current || previous?.kind === 'trainer')) {
+    const external = sources.find(s => s.kind === 'heart');
+    if (external) return external.id;
+  }
+  // Keep the chosen source on link loss. Switching silently would mix measurements.
+  if (current) return current;
+  return sources.find(s => validReading(metric, s.values[metric]) ||
+    (metric === 'watts' && s.kind === 'power'))?.id;
+}

@@ -1,29 +1,36 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "notes": [
-    "Expanded smart trainer discovery with unfiltered native BLE scanning, application-level classification, 20-second scan window, live RSSI sorting, cancel/scan-again controls, and a Show all BLE toggle.",
-    "Added shared TrainerAdapter abstraction with FTMS, FE-C over BLE (Tacx-style transport for FEC1/FEC2/FEC3), and Read-Only CPS/CSC/HR fallbacks on a single BLE connection.",
-    "Added pure TypeScript FE-C over BLE framing, checksum validation, telemetry decoding (pages 16, 17, 25, 54, 71, 80, 81), and control encoding (pages 48, 49, 50, 51, 55, 70).",
-    "Added collapsible Bluetooth diagnostics on the Devices screen with protocol badges, differentiated connection states, characteristic properties, device metadata, command status, and optional local JSON log export."
+    "See which device is sending your power, cadence, speed and heart rate. Each card shows when it’s waiting for a reading, receiving data or losing signal.",
+    "Ride with a heart rate strap or a watch that broadcasts heart rate. RideOS prefers it over your trainer unless you choose another device."
   ],
   "fixes": [
-    "Removed the requirement that smart trainers advertise FTMS (0x1826) before appearing in Android BLE scan results (supports trainers such as Van Rysel D900 pending physical validation).",
-    "Strengthened disconnect and stop safety: invalidated pending commands, avoided automatic high-load restoration on reconnect, and never claimed unconfirmed physical resistance release.",
-    "Added explicit BLUETOOTH_CONNECT permission alongside BLUETOOTH_SCAN (neverForLocation) in AndroidManifest.xml."
+    "If your trainer isn’t sending heart rate and no monitor is paired, the Heart Rate card now says “Tap to connect”.",
+    "When you coast or stop, zero readings still show up. If a sensor loses signal, its last reading disappears."
   ],
   "history": [
     {
-      "version": "1.0.0",
-      "title": "Public launch",
+      "version": "1.1.0",
+      "title": "Easier smart trainer pairing",
       "notes": [
-        "Initial public release with FTMS smart trainers, classic sensors, structured workouts, FTP tests, routes, FIT/TCX exports, analytics, and optional PostgreSQL sync."
+        "RideOS can find more smart trainers on Android, including the Van Rysel D900.",
+        "Nearby devices appear in order of signal strength. If your trainer is missing, you can scan again or show all Bluetooth devices.",
+        "If your trainer disconnects, RideOS won’t automatically reapply your previous resistance when it reconnects."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "title": "First release",
+      "notes": [
+        "Pair a smart trainer or use speed and cadence sensors with a classic trainer.",
+        "Follow a structured workout, take an FTP test or ride a route. Review your results and export your ride as a FIT or TCX file."
       ]
     }
   ],
   "roadmap": {
-    "Now": "RideOS v1.1.0 smart trainer compatibility, FE-C over BLE candidate support, and BLE diagnostics (physical Van Rysel D900 validation pending)",
-    "Next": "Physical Android + Van Rysel D900 packet, command status, and endurance validation",
-    "Later": "Multi-user rider accounts and official signed app attestation",
-    "Exploring": "Automatic weekly calendar planning around target events"
+    "Now": "1.2.0 · See which sensor is providing each reading.",
+    "Next": "1.3.0 · See whether your trainer has accepted a change in resistance or target power.",
+    "Later": "Recover interrupted rides, keep your ride history in sync across devices and upload rides to Intervals.icu more reliably.",
+    "Exploring": "More workout options, virtual climbing challenges and long-distance rides."
   }
 }

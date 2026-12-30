@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Devices } from './devices';
 import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
-import type { Metric, Mode, Sensor } from '@workout/sensors';
+import { metricState, type Metric, type Mode, type Sensor } from '@workout/sensors';
 import type { GattCharacteristicProperties } from '@workout/ble-protocols';
 
 type CardRole = 'trainer' | Metric;
@@ -46,13 +46,15 @@ export class ConnectPage {
 
     const metricCard = (role: Metric, title: string, scanKind: Sensor, unit: string, fmt: (n: number) => string): SensorCardInfo => {
       const id = sel[role];
-      const src = sources.find(s => s.id === id) ?? (mode === 'Smart' && trainer ? trainer : undefined);
+      const src = this.d.available().find(s => s.id === id);
+      const state = metricState(role, id, src, this.d.now());
       const val = live[role];
       return {
         role,
         title,
         scanKind,
         connected: !!src,
+        stateText: state,
         deviceName: src?.name ?? '',
         valueText: val === undefined ? '—' : `${fmt(val)} ${unit}`,
         battery: src?.battery,
@@ -62,7 +64,7 @@ export class ConnectPage {
 
     const cards: SensorCardInfo[] = [];
     if (mode === 'Smart') {
-      const tVal = live.watts !== undefined ? `${Math.round(live.watts)} W` : '—';
+      const tVal = trainer ? this.sheetMetric(trainer.id, 'watts') : '—';
       cards.push({
         role: 'trainer',
         title: 'Smart Trainer',
@@ -132,15 +134,16 @@ export class ConnectPage {
   sheetLiveValue(sourceId: string): string {
     const info = this.activeCardInfo();
     if (!info) return '—';
+    return this.sheetMetric(sourceId, info.role === 'trainer' ? 'watts' : info.role);
+  }
+
+  private sheetMetric(sourceId: string, role: Metric): string {
     const src = this.d.sources().find(s => s.id === sourceId);
-    if (!src) return '—';
-    if (info.role === 'trainer') {
-      return src.values.watts === undefined ? '—' : `${Math.round(src.values.watts)} W`;
-    }
-    const val = src.values[info.role as Metric];
-    if (val === undefined) return '—';
-    if (info.role === 'speed') return `${(val * 3.6).toFixed(1)} km/h`;
-    const unit = info.role === 'watts' ? 'W' : info.role === 'cadence' ? 'rpm' : 'bpm';
+    const state = metricState(role, sourceId, src, this.d.now());
+    if (state !== 'Receiving data') return state;
+    const val = src!.values[role]!;
+    if (role === 'speed') return `${(val * 3.6).toFixed(1)} km/h`;
+    const unit = role === 'watts' ? 'W' : role === 'cadence' ? 'rpm' : 'bpm';
     return `${Math.round(val)} ${unit}`;
   }
 

@@ -211,7 +211,8 @@ export function parseFecPage(payload: Uint8Array): FecParsedPage {
         elapsedTimeRaw: payload[2],
         distanceRaw: payload[3],
         speedMs: speedRaw === 0xffff ? undefined : speedRaw / 1000,
-        heartRateBpm: hrRaw === 0xff || hrRaw === 0 ? undefined : hrRaw,
+        // General FE page 16, table 8-9. Source 0 means invalid/unknown.
+        heartRateBpm: (payload[7] & 3) && hrRaw > 0 && hrRaw < 255 ? hrRaw : undefined,
         feState: (payload[7] >> 4) & 0x07
       };
     }
