@@ -6,7 +6,10 @@ import { defaults, sample, schedule, skipRemaining, type Workout } from '@workou
 import { RideClock } from '@workout/clock';
 import { project, type Activity } from '@workout/activity';
 import { blockAccuracyStatus, isPedallingStopped, RampStopMonitor, rollingAverage } from '@workout/metrics';
+import { LowCadenceProtection, type CadenceProtectionState } from '@workout/trainer/power-protection';
+import { buildTrainerReport, type TrainerReportMetrics } from '@workout/trainer/trainer-analysis';
 import { playCueBeep } from '../../../core/beep';
+import { TrainerPreferences } from '../../../core/trainer-preferences';
 import { listenRideCommands, setScreenAwake, showRideAlert, startRideNotification, stopRideNotification, updateRideNotification } from '../../../core/ride-mode';
 import { OpenRide } from './open-ride';
 import { Devices } from '../../devices/devices';
@@ -17,9 +20,15 @@ export class RideSession implements OnDestroy {
   private readonly active = signal(false);
   private readonly clock = new RideClock();
   private readonly settings = inject(Settings);
+  private readonly trainerPrefs = inject(TrainerPreferences);
   private readonly store = inject(RideStore);
   private readonly config = signal<Workout>({ ...defaults });
   private readonly rampMonitor = new RampStopMonitor(10, 0.8);
+  private readonly cadenceProtection = new LowCadenceProtection();
+  private controlledSec = 0;
+  private timeUnconfirmedSec = 0;
+  private timeByModeSec = { erg: 0, resistance: 0, gradient: 0 };
+  private lastControlReport = signal<TrainerReportMetrics | null>(null);
   private idleSeconds = 0;
   private resumeSeconds = 0;
   private lastTickMs = 0;
@@ -32,6 +41,8 @@ export class RideSession implements OnDestroy {
   private nativeCmdHandle?: { remove(): Promise<void> };
   private lastCheckpointedSeq = 0;
   private timer?: ReturnType<typeof setInterval>;
+  private recoveryTimer?: ReturnType<typeof setInterval>;
+  private recoveryLastMs = 0;
   private origin = 0;
   private recording?: Activity;
   private wake?: WakeLockSentinel;
@@ -48,9 +59,26 @@ export class RideSession implements OnDestroy {
   readonly liveTrace = signal<{ target: number; actual: number | null }[]>([]);
   readonly hydrationAlert = signal(false);
   readonly nutritionAlert = signal(false);
+  readonly cadenceProtectionState = signal<CadenceProtectionState>('normal');
+  readonly cadenceProtectionMessage = signal('');
+  readonly previousTargetBeforeInterrupt = signal<number | null>(null);
+  readonly trainerReport = this.lastControlReport.asReadonly();
   readonly devices = inject(Devices);
   readonly control = this.devices.control;
   readonly course = new OpenRide(() => this.control.capabilities().grade);
+  readonly effectiveErgCapW = computed(() => {
+    const riderCap = this.settings.value().ergPowerCapW;
+    const profileCap = this.trainerPrefs.value().maxErgPowerW;
+    const trainerMax = this.control.capabilities().power?.max ?? Infinity;
+    return Math.max(100, Math.min(riderCap, profileCap, trainerMax));
+  });
+  readonly ergRangeWarning = computed(() => {
+    if (this.course.open()) return '';
+    const maxBlock = Math.max(0, ...this.plan().blocks.map(b => Math.max(b.target, b.endTarget ?? 0)));
+    const scaledMax = Math.round(maxBlock * (this.intensityPct() / 100));
+    const cap = this.effectiveErgCapW();
+    return scaledMax > cap ? `Workout peak (${scaledMax} W) exceeds current ERG limit (${cap} W).` : '';
+  });
   readonly canControl = computed(() => {
     if (this.devices.mode() !== 'Smart') return false;
     const caps = this.control.capabilities();
@@ -106,6 +134,52 @@ export class RideSession implements OnDestroy {
     }
   });
 
+  private applyTrainerPreferences() {
+    const prefs = this.trainerPrefs.value();
+    this.course.level.set(prefs.startingResistancePct);
+    this.course.scale.set(prefs.hillDifficultyPct);
+    if (prefs.preferredMode === 'guidance') {
+      this.control.enabled.set(false);
+      this.ergMode.set(false);
+    } else {
+      this.ergMode.set(prefs.preferredMode !== 'resistance');
+    }
+  }
+
+  private startRecoveryMonitor() {
+    if (this.recoveryTimer) return;
+    this.recoveryLastMs = performance.now();
+    this.recoveryTimer = setInterval(() => {
+      const now = performance.now();
+      const dt = Math.max(0, (now - this.recoveryLastMs) / 1000);
+      this.recoveryLastMs = now;
+      const state = this.cadenceProtection.currentState;
+      if (state !== 'sustained-low-cadence' && state !== 'pedalling-stopped' && state !== 'recovering') {
+        this.stopRecoveryMonitor();
+        return;
+      }
+      const status = this.cadenceProtection.update({
+        cadenceRpm: this.devices.live().cadence,
+        targetWatts: 0,
+        dtSeconds: dt
+      });
+      this.cadenceProtectionState.set(status.state);
+      this.cadenceProtectionMessage.set(status.message);
+    }, 250);
+  }
+
+  private stopRecoveryMonitor() {
+    if (this.recoveryTimer) {
+      clearInterval(this.recoveryTimer);
+      this.recoveryTimer = undefined;
+    }
+  }
+
+  private needsProtectionConfirmation(): boolean {
+    const state = this.cadenceProtectionState();
+    return state === 'sustained-low-cadence' || state === 'pedalling-stopped' || state === 'recovering';
+  }
+
   configure(workout: Workout, title = 'Custom workout', forceReset = true) {
     if (this.locked() && !forceReset) return;
     schedule(workout);
@@ -113,6 +187,7 @@ export class RideSession implements OnDestroy {
     this.config.set({ ...workout });
     this.workoutTitle.set(title);
     this.control.enabled.set(false);
+    this.applyTrainerPreferences();
   }
 
   adjustIntensity(deltaPct: number) {
@@ -127,6 +202,80 @@ export class RideSession implements OnDestroy {
 
   adjustFreeCadence(deltaRpm: number) {
     this.freeTargetCadence.update(v => Math.max(40, Math.min(140, v + deltaRpm)));
+  }
+
+  adjustResistance(deltaPct: number) {
+    this.course.level.update(v => Math.max(0, Math.min(100, Math.round((v + deltaPct) * 2) / 2)));
+  }
+
+  setControlMode(mode: 'erg' | 'resistance' | 'guidance') {
+    if (mode === 'guidance') {
+      this.control.enabled.set(false);
+      this.control.stop();
+      return;
+    }
+    if (mode === 'erg') {
+      this.ergMode.set(true);
+      this.trainerPrefs.update({ preferredMode: 'erg' });
+    } else {
+      this.ergMode.set(false);
+      this.trainerPrefs.update({ preferredMode: 'resistance' });
+    }
+  }
+
+  continueWithoutControl() {
+    this.stopRecoveryMonitor();
+    if (this.control.active() || this.control.busy()) {
+      void this.control.emergencyRelease();
+    }
+    this.control.acknowledgeFailure();
+    this.control.dismissReconnectNotice();
+    this.control.enabled.set(false);
+    this.cadenceProtection.reset();
+    this.cadenceProtectionState.set('normal');
+    this.cadenceProtectionMessage.set('');
+    this.pausedReason.set('Guidance only · Tap Resume when ready');
+  }
+
+  async confirmCadenceResume() {
+    const liveWatts = this.devices.live().watts ?? 60;
+    const accepted = this.cadenceProtection.confirmResume(liveWatts);
+    if (!accepted) {
+      this.cadenceProtectionMessage.set('Hold steady cadence for 2 seconds before resuming target.');
+      return;
+    }
+    this.stopRecoveryMonitor();
+    this.cadenceProtectionState.set(this.cadenceProtection.currentState);
+    if (!this.running() && this.ready()) {
+      // BUG-02 fix: explicitly re-arm trainer control so ERG actually reacquires before claiming gradual resume.
+      const shouldReacquire = this.canControl() && this.ergMode();
+      if (shouldReacquire) {
+        this.control.acknowledgeFailure();
+        this.control.enabled.set(true);
+      }
+      await this.toggle();
+      if (shouldReacquire && !this.control.active()) {
+        const msg = this.running()
+          ? 'Trainer control unavailable · Continuing in guidance only.'
+          : 'Trainer control unavailable · Workout paused. Tap Continue manually to ride without control.';
+        this.cadenceProtectionMessage.set(msg);
+        this.pausedReason.set(msg);
+        return;
+      }
+      this.cadenceProtectionMessage.set(shouldReacquire
+        ? 'Resuming gradually toward target'
+        : 'Resumed in guidance only');
+    }
+  }
+
+  async releaseTrainer(): Promise<string> {
+    this.cadenceProtection.reset();
+    this.cadenceProtectionState.set('normal');
+    this.cadenceProtectionMessage.set('');
+    const msg = await this.control.emergencyRelease();
+    if (this.running()) this.tick(true);
+    this.pausedReason.set(msg);
+    return msg;
   }
 
   /** TrainerDay-style quick control: cycle displayed power smoothing between 1s, 3s and 10s. */
@@ -168,8 +317,14 @@ export class RideSession implements OnDestroy {
   }
 
   async toggle() {
+    if (this.devices.control.calibrating()) return;
     if (this.running()) return this.tick(true);
     if (!this.ready() || this.control.busy() || this.course.lapEnd()) return;
+    // All resume paths (button, notification, recovery UI) must enforce cadence recovery stability.
+    if (this.needsProtectionConfirmation()) {
+      await this.confirmCadenceResume();
+      return;
+    }
     if (this.done()) this.reset();
     if (this.canControl() && this.control.enabled()) {
       if (!await this.control.acquire()) return;
@@ -215,7 +370,18 @@ export class RideSession implements OnDestroy {
     this.clock.reset();
     this.course.reset();
     this.control.enabled.set(false);
+    this.stopRecoveryMonitor();
     this.rampMonitor.reset();
+    this.cadenceProtection.reset();
+    this.cadenceProtectionState.set('normal');
+    this.cadenceProtectionMessage.set('');
+    this.previousTargetBeforeInterrupt.set(null);
+    this.controlledSec = 0;
+    this.timeUnconfirmedSec = 0;
+    this.timeByModeSec = { erg: 0, resistance: 0, gradient: 0 };
+    this.lastControlReport.set(null);
+    this.control.diagnostics.resetSession();
+    this.applyTrainerPreferences();
     if (this.recording && !this.result()?.complete && this.store.checkpoint()?.activity.id === this.recording.id) {
       void this.store.clearCheckpoint();
     }
@@ -278,8 +444,7 @@ export class RideSession implements OnDestroy {
       this.finish();
       const res = this.result();
       if (res?.rows.length) {
-        await this.persistFinished(res);
-        this.completedActivity.set(res);
+        return await this.persistFinished(res);
       }
       return res;
     }
@@ -293,10 +458,7 @@ export class RideSession implements OnDestroy {
     void setScreenAwake(false);
     void stopRideNotification();
     const finalized: Activity = { ...res, complete: true };
-    this.result.set(finalized);
-    this.completedActivity.set(finalized);
-    await this.persistFinished(finalized);
-    return finalized;
+    return await this.persistFinished(finalized);
   }
 
   finish() {
@@ -316,6 +478,7 @@ export class RideSession implements OnDestroy {
     this.course.boundaries.push(this.course.rows.length);
     this.course.lap.update(n => n + 1);
     this.course.lapEnd.set(false);
+    this.course.gradientController.notifyLoopBoundary();
     void this.toggle();
   }
 
@@ -334,6 +497,18 @@ export class RideSession implements OnDestroy {
 
   constructor() {
     document.addEventListener('visibilitychange', this.onVisibility);
+    this.control.setFailureHandler(reason => {
+      const target = this.control.targetState();
+      if (target && target.mode === 'erg') {
+        this.previousTargetBeforeInterrupt.set(target.sent);
+      }
+      if (this.running()) {
+        this.pausedReason.set(reason || 'Trainer control lost. Your workout has been paused.');
+        this.tick(true);
+      } else if (this.started()) {
+        this.pausedReason.set(reason || 'Trainer control lost. Your workout has been paused.');
+      }
+    });
     void listenRideCommands(cmd => {
       if (cmd === 'toggle_pause') void this.toggle();
       else if (cmd === 'stop') void this.finishEarly();
@@ -347,6 +522,7 @@ export class RideSession implements OnDestroy {
     void this.nativeCmdHandle?.remove();
     void setScreenAwake(false);
     void stopRideNotification();
+    this.stopRecoveryMonitor();
     this.stop();
     this.subscription.unsubscribe();
   }
@@ -355,19 +531,53 @@ export class RideSession implements OnDestroy {
     const now = performance.now();
     const dt = Math.max(0, (now - this.lastTickMs) / 1000);
     this.lastTickMs = now;
-    if (this.control.active() && (this.control.failure() || !this.canControl())) {
+    // Bug 2.1 fix: check control failure/interruption INDEPENDENTLY of control.active().
+    if (this.control.controlInterrupted() || this.control.failure()) {
       pause = true;
-      this.pausedReason.set('Control lost. Check your trainer before resuming.');
+      this.pausedReason.set(this.control.failure() || 'Trainer control lost. Your workout has been paused.');
+    } else if (this.control.active() && !this.canControl()) {
+      pause = true;
+      this.pausedReason.set('Control unavailable. Check your trainer before resuming.');
     }
     if (!this.ready()) {
       this.pausedReason.set('Required signal lost. Wake or reconnect the sensor, then resume.');
       pause = true;
     }
 
-    // Real-ride auto-pause (3 s stop) and smart auto-resume grace (2 s pedalling).
+    // Real-ride cadence protection runs BEFORE ordinary auto-pause (BUG-04 & BUG-05 fix).
     const isReal = !this.simulated();
+    let protectionTargetW: number | null = null;
+    let protectionTriggeredPause = false;
+    if (!pause && isReal && this.control.active() && !this.course.open() && this.ergMode()) {
+      this.cadenceProtection.configure({ enabled: this.trainerPrefs.value().lowCadenceProtection });
+      const protection = this.cadenceProtection.update({
+        cadenceRpm: this.devices.live().cadence,
+        targetWatts: this.current().target,
+        dtSeconds: dt
+      });
+      this.cadenceProtectionState.set(protection.state);
+      this.cadenceProtectionMessage.set(protection.message);
+      protectionTargetW = protection.effectiveTargetW;
+      if (protection.shouldPause) {
+        this.previousTargetBeforeInterrupt.set(this.current().target);
+        this.pausedReason.set(protection.message || 'Pedalling stopped · Trainer load reduction requested');
+        void this.control.emergencyRelease();
+        this.startRecoveryMonitor();
+        pause = true;
+        protectionTriggeredPause = true;
+      }
+    }
+
     const progress = this.clock.tick(now, pause);
-    if (!pause && isReal && (this.autoPaused() || this.settings.value().autoPause) && (this.course.open() || !this.workout().ftpTest)) {
+
+    // Block ordinary auto-resume when a protective pause requires explicit rider confirmation.
+    const needsProtectionConfirm =
+      this.cadenceProtectionState() === 'sustained-low-cadence' ||
+      this.cadenceProtectionState() === 'pedalling-stopped' ||
+      this.cadenceProtectionState() === 'recovering';
+
+    // Real-ride auto-pause (3 s stop) and smart auto-resume grace (2 s pedalling).
+    if (!pause && !protectionTriggeredPause && isReal && (this.autoPaused() || this.settings.value().autoPause) && (this.course.open() || !this.workout().ftpTest)) {
       const live = this.devices.live();
       if (isPedallingStopped(live.cadence, live.speed, live.watts)) {
         this.idleSeconds += dt;
@@ -385,7 +595,7 @@ export class RideSession implements OnDestroy {
         }
       } else {
         this.idleSeconds = 0;
-        if (this.autoPaused()) {
+        if (this.autoPaused() && !needsProtectionConfirm) {
           this.resumeSeconds += dt;
           if (this.resumeSeconds >= 2) {
             this.recording!.events.push({offset: Math.floor(now - this.origin), active: this.elapsed(), running: true});
@@ -498,6 +708,18 @@ export class RideSession implements OnDestroy {
       const tText = liveCur.target ? ` / ${liveCur.target} W` : '';
       void updateRideNotification(this.workoutTitle(), `${wText}${tText} · ${mins}:${rem}`, false);
 
+      // Track trainer control timing and diagnostics time
+      this.control.diagnostics.setRideTime(sec);
+      if (this.control.active()) {
+        this.controlledSec++;
+        const mode = c.routing() ? 'gradient' : (c.open() || !this.ergMode() ? 'resistance' : 'erg');
+        this.timeByModeSec[mode]++;
+        const ack = this.control.lastAckStatus();
+        if (ack === 'unconfirmed' || ack === 'sent' || ack === 'awaiting-confirmation') {
+          this.timeUnconfirmedSec++;
+        }
+      }
+
       // Phase 1 (v0.16.0): incremental checkpoint every 5 active seconds (appends only new raw packets).
       if (this.recording && !tick.finished && Math.floor(sec / 5) > this.lastCheckpoint) {
         this.lastCheckpoint = Math.floor(sec / 5);
@@ -510,11 +732,15 @@ export class RideSession implements OnDestroy {
 
     if (!pause && !tick.finished) {
       if (this.control.active()) {
-        if (c.routing()) this.control.set('grade',Math.round(c.appliedGrade()*100));
-        else if (c.open() || (!this.ergMode() && this.control.capabilities().resistance)) {
+        if (c.routing()) {
+          const g = c.stabilizedGrade(Math.max(0.2, dt));
+          this.control.set('grade', Math.round(g.trainerGradePct * 100));
+        } else if (c.open() || (!this.ergMode() && this.control.capabilities().resistance)) {
           const limits = this.control.capabilities().resistance!;
-          this.control.set('resistance',limits.min + c.level()/100 * (limits.max-limits.min));
-        } else this.control.set('power',this.current().target, this.settings.value().ergPowerCapW);
+          this.control.set('resistance', limits.min + c.level() / 100 * (limits.max - limits.min));
+        } else {
+          this.control.set('power', protectionTargetW ?? this.current().target, this.effectiveErgCapW());
+        }
       }
       return;
     }
@@ -582,10 +808,31 @@ export class RideSession implements OnDestroy {
     return { ...rec, complete: complete ? true : rec.complete };
   }
 
-  private async persistFinished(activity: Activity) {
-    if (await this.store.finalizeRide(activity) && activity.mode !== 'Simulator' && this.settings.value().autoUploadIntervals) {
-      await this.store.enqueueUpload(activity.id);
+  private async persistFinished(activity: Activity): Promise<Activity> {
+    this.stopRecoveryMonitor();
+    const report = buildTrainerReport({
+      rows: activity.rows,
+      commands: this.control.diagnostics.commands(),
+      controlInterruptions: this.control.diagnostics.interruptions(),
+      reconnections: this.control.diagnostics.reconnections(),
+      controlledSeconds: this.controlledSec,
+      timeUnconfirmedSec: this.timeUnconfirmedSec,
+      timeByModeSec: this.timeByModeSec,
+      freeRide: activity.style === 'Free' || activity.style === 'Route'
+    });
+    const persisted: Activity = {
+      ...activity,
+      trainerReport: report,
+      trainerDiagnostics: this.control.diagnostics.snapshot()
+    };
+    this.lastControlReport.set(report);
+    this.result.set(persisted);
+    this.completedActivity.set(persisted);
+    this.control.diagnostics.recordEvent('ride-complete');
+    if (await this.store.finalizeRide(persisted) && persisted.mode !== 'Simulator' && this.settings.value().autoUploadIntervals) {
+      await this.store.enqueueUpload(persisted.id);
     }
+    return persisted;
   }
 
   private stop() {

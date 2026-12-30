@@ -185,11 +185,37 @@
   </section>
 
   @if (course.open() && !course.routing()) {
-    <label class="my-2 block rounded-2xl bg-panel p-3 text-sm">
-      Resistance · {{course.level()}}% {{control.active() ? '' : '· Manual cue'}}
-      <input #level type="range" min="0" max="100" class="mt-2 w-full accent-accent"
+    <div class="my-2 rounded-2xl bg-panel p-3 text-sm">
+      <div class="flex items-center justify-between gap-2">
+        <span>Resistance · <strong class="tabular-nums text-accent">{{course.level()}}%</strong></span>
+        <span class="text-xs text-muted">{{control.active() ? (control.applied() || 'Sent') : 'Manual cue'}}</span>
+      </div>
+      <input #level type="range" min="0" max="100" step="1" class="mt-2 w-full accent-accent"
         [value]="course.level()" (input)="course.level.set(level.valueAsNumber)">
-    </label>
+      <div class="mt-2 flex items-center justify-between gap-2 text-xs">
+        <div class="flex gap-1.5">
+          <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(-5)">−5</button>
+          <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(-1)">−1</button>
+        </div>
+        <button type="button" class="m3-card rounded-full border border-line bg-canvas px-3 py-1.5" (click)="course.level.set(10)">Easy spin</button>
+        <div class="flex gap-1.5">
+          <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(1)">+1</button>
+          <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(5)">+5</button>
+        </div>
+      </div>
+    </div>
+  }
+  @if (course.routing() && course.route()) {
+    <div class="my-2 flex items-center justify-between gap-2 rounded-2xl bg-panel px-3.5 py-2 text-xs">
+      <span>Road <strong class="tabular-nums text-[#f4f7f5]">{{routeGradeText() || '0.0%'}}</strong></span>
+      <span>Trainer <strong class="tabular-nums text-accent">{{(course.appliedGrade() > 0 ? '+' : '') + course.appliedGrade().toFixed(1)}}%</strong></span>
+      <span class="text-muted">Difficulty {{course.scale()}}%</span>
+    </div>
+  }
+  @if (session.ergRangeWarning()) {
+    <p role="status" class="my-1 rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-1.5 text-center text-[11px] text-amber-200">
+      {{session.ergRangeWarning()}}
+    </p>
   }
   @if (session.canControl()) {
     <section class="my-2 rounded-2xl border border-line p-3 text-sm">
@@ -197,7 +223,7 @@
         <label class="flex items-center gap-2">
           <input #arm type="checkbox" [checked]="control.enabled()" [disabled]="control.busy()"
             (change)="control.enabled.set(arm.checked)">
-          Enable experimental {{course.routing() ? 'grade' : course.open() ? 'resistance' : 'ERG (300 W maximum)'}} control on start
+          Enable experimental {{course.routing() ? 'grade' : course.open() ? 'resistance' : 'ERG (' + session.effectiveErgCapW() + ' W max)'}} control on start
         </label>
         <small>A disconnected trainer may hold the last load.</small>
       } @else {
@@ -205,8 +231,9 @@
       }
     </section>
   }
-  @if (control.failure() || (!session.running() && session.pausedReason())) {
-    <p role="alert" class="text-sm text-amber-200">{{control.failure() || session.pausedReason()}}</p>
+  <ride-trainer-controls />
+  @if (!control.failure() && !session.running() && session.pausedReason()) {
+    <p role="alert" class="text-sm text-amber-200">{{session.pausedReason()}}</p>
   }
   @if (course.lapEnd() && !session.running()) {
     <p role="status" class="text-center font-bold text-accent">Loop {{course.lap()}} complete</p>

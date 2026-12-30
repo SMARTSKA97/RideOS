@@ -1,5 +1,17 @@
 import type { Block, FtpProtocol } from './ride';
 import type { Metric, Mode, Packet, Values } from './sensors';
+import type { TrainerReportMetrics } from './trainer/trainer-analysis';
+import type { CommandRecord, DiagnosticLogEntry } from './trainer/command-status';
+
+export interface TrainerDiagnosticsSnapshot {
+  schema: 'rideos-trainer-diagnostics/v1';
+  trainer: string;
+  protocol: string;
+  interruptions: number;
+  reconnections: number;
+  commands: CommandRecord[];
+  events: DiagnosticLogEntry[];
+}
 
 export type Second = Values & {
   offset: number;
@@ -20,6 +32,8 @@ export interface Activity {
   routeMeters?: number;
   elevationGainM?: number;
   ftpTest?: FtpProtocol;
+  trainerReport?: TrainerReportMetrics;
+  trainerDiagnostics?: TrainerDiagnosticsSnapshot;
   id: string;
   mode: Mode;
   start: number;

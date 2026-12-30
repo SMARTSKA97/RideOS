@@ -2,6 +2,7 @@ import { computed, inject, Injectable, OnDestroy, signal } from '@angular/core';
 import { BleClient, numberToUUID, type BleService } from '@capacitor-community/bluetooth-le';
 import { Capacitor } from '@capacitor/core';
 import { Settings } from '../../core/settings';
+import { TrainerPreferences } from '../../core/trainer-preferences';
 import { TrainerControl } from './trainer-control';
 import { Subject } from 'rxjs';
 import { resolveSource, metricState, validReading, Decoder, ready, services as sensorServices, type Metric, type Mode, type Sensor, type Values } from '@workout/sensors';
@@ -120,6 +121,7 @@ function formatBleError(err: unknown): string {
 @Injectable({ providedIn: 'root' })
 export class Devices implements OnDestroy {
   private readonly settings = inject(Settings);
+  readonly trainerPrefs = inject(TrainerPreferences);
   readonly control = inject(TrainerControl);
   readonly mode = signal<Mode>('Smart');
   readonly sources = signal<Source[]>([]);
@@ -434,7 +436,8 @@ export class Devices implements OnDestroy {
     id: string,
     name: string,
     advertisedUuids: string[] = [],
-    rssi?: number
+    rssi?: number,
+    isReconnect = false
   ) {
     if (this.sources().some(s => s.id === id)) {
       this.error.set('Already connected.');
@@ -519,12 +522,14 @@ export class Devices implements OnDestroy {
       };
 
       if (kind === 'trainer') {
-        this.settings.update({ lastTrainerId: id, lastTrainerName: name || 'Smart Trainer' });
+        const trainerName = name || 'Smart Trainer';
+        this.settings.update({ lastTrainerId: id, lastTrainerName: trainerName });
+        this.trainerPrefs.activateTrainer(id, trainerName);
 
         // Inspect control adapter (FTMS, FE-C BLE, or ReadOnly fallback).
         const inspected = await this.control.inspect(id, discovered, reading => {
           this.emitTelemetry(id, `fec-${number}`, reading.at, reading.values);
-        });
+        }, isReconnect);
         const hasControl = inspected.capabilities.ergControl ||
           inspected.capabilities.resistanceControl ||
           inspected.capabilities.gradientSimulation;
@@ -626,14 +631,43 @@ export class Devices implements OnDestroy {
     } : s));
   }
 
-  /** Requests manual zero-offset calibration on Cycling Power meters (0x2A66). */
+  /** Requests manual zero-offset calibration on Cycling Power meters (0x2A66) and awaits response. */
   async calibratePower(id: string) {
-    this.calibrationStatus.set('Calibrating…');
+    this.calibrationStatus.set('Requesting calibration…');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscribed = false;
+    const svc = uuid('power');
+    const cp = BLE_UUIDS.CPS_CONTROL_POINT;
     try {
-      await BleClient.write(id, uuid('power'), BLE_UUIDS.CPS_CONTROL_POINT, new DataView(Uint8Array.from([12]).buffer), { timeout: 4000 });
-      this.calibrationStatus.set('Calibration sent');
+      const responsePromise = new Promise<{ ok: boolean; detail: string }>(resolve => {
+        timer = setTimeout(() => resolve({ ok: false, detail: 'Calibration timed out (no response)' }), 6000);
+        void BleClient.startNotifications(id, svc, cp, data => {
+          if (data.byteLength >= 3 && data.getUint8(0) === 32 && data.getUint8(1) === 12) {
+            const code = data.getUint8(2);
+            if (code === 1) resolve({ ok: true, detail: 'Calibration completed' });
+            else if (code === 2) resolve({ ok: false, detail: 'Calibration not supported' });
+            else resolve({ ok: false, detail: 'Calibration failed' });
+          }
+        }).then(() => { subscribed = true; }).catch(() => {
+          resolve({ ok: false, detail: 'Calibration response unavailable' });
+        });
+      });
+
+      await BleClient.write(id, svc, cp, new DataView(Uint8Array.from([12]).buffer), { timeout: 4000 });
+      this.calibrationStatus.set('Calibration requested · Awaiting device response…');
+      const result = await responsePromise;
+      if (result.ok) {
+        const at = new Date().toISOString();
+        this.trainerPrefs.update({ lastCalibratedAt: at });
+      }
+      this.calibrationStatus.set(result.detail);
     } catch {
       this.calibrationStatus.set('Not supported on this sensor');
+    } finally {
+      clearTimeout(timer);
+      if (subscribed) {
+        await BleClient.stopNotifications(id, svc, cp).catch(() => {});
+      }
     }
   }
 
@@ -647,6 +681,11 @@ export class Devices implements OnDestroy {
     attempt = 1
   ) {
     this.forget(id);
+    if (kind === 'trainer' && !this.trainerPrefs.value().autoReconnect) {
+      this.reconnecting.set('');
+      this.reconnectionAttempts.set(0);
+      return;
+    }
     if (this.manualDisconnects.has(id) || attempt > MAX_RECONNECT_ATTEMPTS) {
       if (this.reconnecting().includes(name)) this.reconnecting.set('');
       this.reconnectionAttempts.set(0);
@@ -659,7 +698,7 @@ export class Devices implements OnDestroy {
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(id);
       if (this.manualDisconnects.has(id)) return;
-      void this.connectDevice(kind, id, name, advertisedUuids, rssi)
+      void this.connectDevice(kind, id, name, advertisedUuids, rssi, true)
         .then(() => {
           if (this.reconnecting().includes(name)) this.reconnecting.set('');
           this.reconnectionAttempts.set(0);

@@ -1,14 +1,32 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "notes": [
-    "See which device is sending your power, cadence, speed and heart rate. Each card shows when it’s waiting for a reading, receiving data or losing signal.",
-    "Ride with a heart rate strap or a watch that broadcasts heart rate. RideOS prefers it over your trainer unless you choose another device."
+    "Calibrate compatible trainers right in RideOS. Follow the speed guide, then stop pedalling when prompted.",
+    "See spindown reminders on Home. Choose a schedule or record a calibration from another app in Trainer settings.",
+    "On supported Android phones, you can choose to keep your rides and workouts on the phone when you uninstall RideOS.",
+    "Enjoy smoother resistance changes during workouts and climbs.",
+    "See your target power alongside your actual power while riding.",
+    "Check whether your trainer has accepted a resistance or power adjustment.",
+    "Save your preferred trainer settings for future rides.",
+    "Switch between guided workouts and manual resistance more easily.",
+    "Get helpful alerts if your cadence drops or your trainer loses connection.",
+    "Review how your trainer performed after each ride and export trainer diagnostics."
   ],
   "fixes": [
-    "If your trainer isn’t sending heart rate and no monitor is paired, the Heart Rate card now says “Tap to connect”.",
-    "When you coast or stop, zero readings still show up. If a sensor loses signal, its last reading disappears."
+    "Workouts pause reliably when trainer control is interrupted.",
+    "Reconnecting your trainer no longer risks restoring an earlier high resistance setting.",
+    "Improved resistance changes when switching between riding modes.",
+    "Improved hill simulation and transitions between route sections."
   ],
   "history": [
+    {
+      "version": "1.2.0",
+      "title": "Clearer sensor status and heart rate priority",
+      "notes": [
+        "See which device is sending your power, cadence, speed and heart rate. Each card shows when it’s waiting for a reading, receiving data or losing signal.",
+        "Ride with a heart rate strap or a watch that broadcasts heart rate. RideOS prefers it over your trainer unless you choose another device."
+      ]
+    },
     {
       "version": "1.1.0",
       "title": "Easier smart trainer pairing",
@@ -28,9 +46,9 @@
     }
   ],
   "roadmap": {
-    "Now": "1.2.0 · See which sensor is providing each reading.",
-    "Next": "1.3.0 · See whether your trainer has accepted a change in resistance or target power.",
-    "Later": "Recover interrupted rides, keep your ride history in sync across devices and upload rides to Intervals.icu more reliably.",
-    "Exploring": "More workout options, virtual climbing challenges and long-distance rides."
+    "Now": "1.3.0 · Try guided spindown on compatible trainers, set reminders, check trainer responses, get low-cadence alerts, review each ride and choose whether to keep your data when uninstalling on supported Android phones.",
+    "Next": "1.4.0 · Recording reliability, energy estimation and crash recovery.",
+    "Later": "PostgreSQL synchronization, device linking and Intervals.icu automatic delivery.",
+    "Exploring": "Native Android background recording, advanced workout builder and virtual climbing challenges."
   }
 }

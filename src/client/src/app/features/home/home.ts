@@ -1,3 +1,4 @@
+import { SpindownReminder } from '../devices/trainer-settings/spindown-reminder';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Settings } from '../../core/settings';
 import { RideStore } from '../../core/store';
@@ -13,6 +14,7 @@ import { analyse, type Activity } from '@workout/activity';
 
 @Component({
   selector: 'ride-home',
+  imports: [SpindownReminder],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './home.html'
 })

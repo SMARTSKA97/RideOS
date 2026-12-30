@@ -82,6 +82,9 @@
       }
     </div>
 
+    <!-- Trainer settings & capability matrix -->
+    <ride-trainer-settings />
+
     <!-- Collapsible Bluetooth Diagnostics -->
     @if (d.diagnostics(); as diag) {
       <details class="mt-4 rounded-[24px] border border-line bg-panel p-4 text-xs">
@@ -215,7 +218,7 @@
               <div class="flex items-center justify-between px-1 text-[11px]">
                 <span class="text-muted">{{d.calibrationStatus()}}</span>
                 <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-[11px]"
-                  (click)="d.calibratePower(src.id)">Calibrate</button>
+                  (click)="d.calibratePower(src.id)">Zero power meter</button>
               </div>
             }
           }

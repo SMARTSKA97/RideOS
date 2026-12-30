@@ -6,11 +6,12 @@ import { fit, tcx } from '@workout/formats';
 import { Settings } from '../../core/settings';
 import { RideStore } from '../../core/store';
 import { Intervals } from './intervals';
+import { TrainerReport } from './trainer-report/trainer-report';
 import { deliver } from './files';
 
 @Component({
   selector: 'ride-review',
-  imports: [Intervals],
+  imports: [Intervals, TrainerReport],
   templateUrl: './review.html',
   changeDetection: ChangeDetectionStrategy.OnPush
 })

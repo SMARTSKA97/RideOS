@@ -1,0 +1,116 @@
+<!-- Live compact trainer acknowledgement pill -->
+@if (control.active() || control.releaseStatus()) {
+  <div class="my-1.5 flex items-center justify-between gap-2 rounded-2xl border border-line bg-panel px-3.5 py-2 text-xs">
+    <div class="min-w-0">
+      <span class="font-bold text-accent">{{modeLabel()}}</span>
+      <span class="mx-1.5 text-muted">·</span>
+      <span class="text-[#f4f7f5]">{{statusText()}}</span>
+    </div>
+    <button type="button" class="shrink-0 rounded-full border border-line bg-control px-3 py-1 text-[11px] font-semibold"
+      (click)="sheetOpen.set(true)">Controls</button>
+  </div>
+}
+
+<!-- Permanent quick Release trainer action when automatic control is active -->
+@if (control.active()) {
+  <button type="button"
+    class="m3-card my-1 w-full rounded-full border border-amber-400/50 bg-amber-950/35 py-2.5 text-xs font-bold text-amber-200"
+    (click)="onRelease()">
+    Release trainer
+  </button>
+}
+
+<!-- Trainer control lost recovery card -->
+@if (control.failure() && !session.running()) {
+  <section role="alert" class="my-2 rounded-[26px] border border-amber-400/60 bg-amber-950/45 p-4 text-sm">
+    <h2 class="my-0 text-base font-bold text-amber-200">Trainer control lost</h2>
+    <p class="mt-1 mb-3 text-xs leading-relaxed text-[#f4f7f5]">
+      Your workout has been paused. The trainer may still be holding its previous load.
+      <span class="mt-1 block text-muted">{{control.failure()}}</span>
+    </p>
+    <div class="flex flex-col gap-2">
+      <button type="button" class="m3-card rounded-full bg-accent py-2.5 text-xs font-bold text-black"
+        (click)="goDevices()">Reconnect trainer</button>
+      <button type="button" class="m3-card rounded-full border border-line bg-panel py-2.5 text-xs font-semibold"
+        (click)="session.continueWithoutControl()">Continue without control</button>
+      <button type="button" class="m3-card rounded-full border border-line bg-canvas py-2.5 text-xs text-muted"
+        (click)="finishRide()">Finish ride</button>
+    </div>
+  </section>
+}
+
+<!-- Low-cadence protection card -->
+@if (cadenceAlert(); as msg) {
+  <section role="alert" class="my-2 rounded-[26px] border border-amber-400/50 bg-panel p-4 text-sm">
+    <h2 class="my-0 text-base font-bold text-amber-200">Cadence dropping</h2>
+    <p class="mt-1 mb-3 text-xs text-muted">{{msg}}</p>
+    <div class="flex gap-2">
+      <button type="button" class="m3-card flex-1 rounded-full bg-accent py-2.5 text-xs font-bold text-black"
+        (click)="session.confirmCadenceResume()">Resume ERG</button>
+      <button type="button" class="m3-card flex-1 rounded-full border border-line bg-canvas py-2.5 text-xs"
+        (click)="session.continueWithoutControl()">Continue manually</button>
+    </div>
+  </section>
+}
+
+<!-- Trainer reconnected confirmation card -->
+@if (control.reconnectedNotice() && !session.running()) {
+  <section role="status" class="my-2 rounded-[26px] border border-emerald-400/50 bg-emerald-950/35 p-4 text-sm">
+    <h2 class="my-0 text-base font-bold text-emerald-200">Trainer reconnected</h2>
+    <div class="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+      <div class="rounded-xl bg-canvas py-2"><strong class="block tabular-nums text-[#f4f7f5]">{{devices.live().watts ?? '—'}} W</strong><span class="text-[10px] text-muted">Power</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block tabular-nums text-[#f4f7f5]">{{devices.live().cadence ?? '—'}} rpm</strong><span class="text-[10px] text-muted">Cadence</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block tabular-nums text-[#f4f7f5]">{{devices.live().speed === undefined ? '—' : (devices.live().speed! * 3.6).toFixed(1)}}</strong><span class="text-[10px] text-muted">km/h</span></div>
+    </div>
+    @if (session.previousTargetBeforeInterrupt(); as prev) {
+      <p class="mt-2 mb-3 text-center text-xs text-muted">Previous target: <strong class="text-[#f4f7f5]">{{prev}} W</strong> (not restored automatically)</p>
+    }
+    <div class="flex flex-col gap-2">
+      <button type="button" class="m3-card rounded-full bg-accent py-2.5 text-xs font-bold text-black"
+        (click)="resumeGradually()">Resume gradually</button>
+      <button type="button" class="m3-card rounded-full border border-line bg-panel py-2.5 text-xs"
+        (click)="session.continueWithoutControl()">Continue manually</button>
+    </div>
+  </section>
+}
+
+<!-- Bottom sheet for switching modes & emergency release -->
+@if (sheetOpen()) {
+  <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/65 backdrop-blur-sm" (click)="sheetOpen.set(false)">
+    <div class="sheet-up w-full max-w-[540px] rounded-t-[32px] border-t border-x border-line bg-panel p-5 pb-8"
+      (click)="$event.stopPropagation()">
+      <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-line"></div>
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="my-0 text-lg font-bold">Trainer control</h2>
+        <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-xs" (click)="sheetOpen.set(false)">Close</button>
+      </div>
+      <div class="space-y-2 text-sm">
+        @if (!course.open() && control.capabilities().power) {
+          <button type="button" class="flex w-full items-center justify-between rounded-2xl border p-3 text-left"
+            [class.border-accent]="session.ergMode() && control.active()" [class.bg-canvas]="session.ergMode()" [class.border-line]="!session.ergMode()"
+            (click)="selectMode('erg')">
+            <span><strong>ERG</strong><small class="block text-muted">Maintain target power</small></span>
+            <span class="text-xs font-bold text-accent">{{session.ergMode() ? (control.active() ? 'ERG active' : 'ERG selected') : ''}}</span>
+          </button>
+        }
+        @if (control.capabilities().resistance) {
+          <button type="button" class="flex w-full items-center justify-between rounded-2xl border p-3 text-left"
+            [class.border-accent]="!session.ergMode() && control.active()" [class.bg-canvas]="!session.ergMode()" [class.border-line]="session.ergMode()"
+            (click)="selectMode('resistance')">
+            <span><strong>Resistance</strong><small class="block text-muted">Adjust resistance manually</small></span>
+            <span class="text-xs font-bold text-accent">{{!session.ergMode() ? (control.active() ? 'Resistance active' : 'Selected') : ''}}</span>
+          </button>
+        }
+        <button type="button" class="flex w-full items-center justify-between rounded-2xl border border-line bg-canvas p-3 text-left"
+          (click)="selectMode('guidance')">
+          <span><strong>Guidance only</strong><small class="block text-muted">Follow targets manually</small></span>
+        </button>
+      </div>
+
+      <div class="mt-4 flex flex-col gap-2 border-t border-line pt-3">
+        <button type="button" class="m3-card rounded-full border border-amber-400/50 bg-amber-950/35 py-2.5 text-xs font-bold text-amber-200"
+          (click)="onRelease()">Release trainer</button>
+      </div>
+    </div>
+  </div>
+}

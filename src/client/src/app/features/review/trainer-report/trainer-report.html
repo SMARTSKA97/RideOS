@@ -1,0 +1,66 @@
+@if (ride().mode !== 'Simulator') {
+  @let r = report();
+  <details class="mt-3 rounded-2xl border border-line bg-canvas p-3 text-xs">
+    <summary class="cursor-pointer font-bold text-accent">Trainer performance</summary>
+    <div class="mt-3 space-y-3">
+      @if (!hasPersistedReport()) {
+        <p class="my-0 rounded-xl bg-panel p-2.5 text-[11px] text-muted">
+          Command-level trainer data is unavailable for this ride (recorded before per-ride trainer reporting).
+        </p>
+      } @else {
+        <div class="grid grid-cols-2 gap-2">
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Commands sent</span>
+            <strong class="text-base tabular-nums text-[#f4f7f5]">{{r.commandsSent}}</strong>
+          </div>
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Acknowledged</span>
+            <strong class="text-base tabular-nums text-emerald-300">{{r.acknowledged}}{{r.acknowledgementRatePct !== null ? ' (' + r.acknowledgementRatePct + '%)' : ''}}</strong>
+          </div>
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Unconfirmed</span>
+            <strong class="text-base tabular-nums text-amber-300">{{r.unconfirmed}}</strong>
+          </div>
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Rejected / Timeout</span>
+            <strong class="text-base tabular-nums text-[#f4f7f5]">{{r.rejected + r.unsupported + r.timedOut}}</strong>
+          </div>
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Avg response</span>
+            <strong class="text-base tabular-nums text-[#f4f7f5]">{{r.averageResponseMs !== null ? r.averageResponseMs + ' ms' : '—'}}</strong>
+          </div>
+          <div class="rounded-xl bg-panel p-2.5">
+            <span class="block text-[10px] text-muted uppercase">Interruptions</span>
+            <strong class="text-base tabular-nums text-[#f4f7f5]">{{r.controlInterruptions}}</strong>
+          </div>
+        </div>
+      }
+
+      @if (r.meanAbsoluteErrorW !== null) {
+        <div class="rounded-xl bg-panel p-2.5">
+          <span class="mb-1 block text-[10px] font-bold text-muted uppercase">Power accuracy</span>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div><b class="block tabular-nums text-[#f4f7f5]">{{r.averageTargetW}} W</b><span class="text-[10px] text-muted">Target</span></div>
+            <div><b class="block tabular-nums text-[#f4f7f5]">{{r.averageMeasuredW}} W</b><span class="text-[10px] text-muted">Measured</span></div>
+            <div><b class="block tabular-nums text-accent">{{r.timeWithinTolerancePct}}%</b><span class="text-[10px] text-muted">±{{r.meanAbsoluteErrorW}} W MAE</span></div>
+          </div>
+        </div>
+      }
+
+      <div class="rounded-xl bg-panel p-2.5">
+        <span class="mb-1 block text-[10px] font-bold text-muted uppercase">Sensor availability</span>
+        <div class="grid grid-cols-4 gap-1 text-center text-[11px] tabular-nums">
+          <div><b class="block text-[#f4f7f5]">{{r.sensorAvailability.powerPct ?? '—'}}%</b><span class="text-[10px] text-muted">Power</span></div>
+          <div><b class="block text-[#f4f7f5]">{{r.sensorAvailability.cadencePct ?? '—'}}%</b><span class="text-[10px] text-muted">Cadence</span></div>
+          <div><b class="block text-[#f4f7f5]">{{r.sensorAvailability.speedPct ?? '—'}}%</b><span class="text-[10px] text-muted">Speed</span></div>
+          <div><b class="block text-[#f4f7f5]">{{r.sensorAvailability.hrPct ?? '—'}}%</b><span class="text-[10px] text-muted">HR</span></div>
+        </div>
+      </div>
+
+      @if (ride().trainerDiagnostics) {
+        <button type="button" class="m3-card w-full rounded-full border border-line bg-control py-2 text-xs font-semibold text-[#f4f7f5]"
+          (click)="exportDiagnostics()">Export trainer diagnostics</button>
+      }
+    </div>
+  </details>
+}

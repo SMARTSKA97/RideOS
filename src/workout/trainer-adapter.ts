@@ -24,6 +24,14 @@ import {
   type FecProductInfo
 } from './fec-ble.ts';
 import type { Values } from './sensors.ts';
+import type { TrainerControlMode, TrainerTarget } from './trainer/control-state.ts';
+import {
+  CommandTracker,
+  commandStatusLabel,
+  type CommandLifecycleStatus,
+  type CommandRecord
+} from './trainer/command-status.ts';
+import { clampPowerTransition, clampResistanceTransition } from './trainer/command-policy.ts';
 
 export interface BleTransport {
   read(deviceId: string, service: string, characteristic: string): Promise<DataView>;
@@ -43,7 +51,13 @@ export interface CommandResult {
   ok: boolean;
   applied?: string;
   raw?: number;
-  status?: string;
+  mode?: TrainerControlMode;
+  requested?: number;
+  sent?: number;
+  acknowledged?: number;
+  status?: CommandLifecycleStatus;
+  latencyMs?: number;
+  commandId?: number;
   error?: string;
 }
 
@@ -54,11 +68,20 @@ export interface TrainerAdapterMetadata {
   hardwareRevision?: string;
 }
 
+export interface TrainerAdapterOptions {
+  confirmationPolicy?: 'strict' | 'allow-unconfirmed';
+  acknowledgementTimeoutMs?: number;
+  maxStepWatts?: number;
+  profileMaxWatts?: number;
+}
+
 export interface TrainerAdapter {
   readonly protocol: ProtocolKind;
   readonly metadata: TrainerAdapterMetadata;
   readonly lastPacketAt: number | null;
   readonly lastCommandStatus: string;
+  readonly activeTarget: TrainerTarget | undefined;
+  readonly commandHistory: readonly CommandRecord[];
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   discoverCapabilities(): Promise<TrainerCapabilities>;
@@ -68,23 +91,18 @@ export interface TrainerAdapter {
   setResistance(percent: number): Promise<CommandResult>;
   setSimulationGrade(gradePct: number): Promise<CommandResult>;
   stop(): Promise<void>;
-  releaseControl(): Promise<void>;
+  releaseControl(): Promise<CommandResult>;
+  configure?(options: TrainerAdapterOptions): void;
+  invalidateTarget?(): void;
   dispose(): Promise<void>;
 }
 
 export interface AdapterCallbacks {
   onControlInterrupted?: (reason: string) => void;
   onDiagnosticsEvent?: (event: string) => void;
+  onCommandEvent?: (record: CommandRecord) => void;
   now?: () => number;
-}
-
-function clampSafePowerTarget(target: number, powerCap: number, lastRaw?: number): number {
-  if (!Number.isFinite(target)) throw new Error('Invalid target power');
-  const safeCap = Math.max(100, Math.min(1200, Math.round(powerCap)));
-  const start = 50;
-  const increment = 25;
-  const ceiling = lastRaw === undefined ? start : lastRaw + increment;
-  return Math.max(0, Math.min(target, safeCap, ceiling));
+  options?: TrainerAdapterOptions;
 }
 
 function clampSafeGradeTarget(targetPct: number, minPct: number, maxPct: number, lastPct?: number): number {
@@ -95,7 +113,66 @@ function clampSafeGradeTarget(targetPct: number, minPct: number, maxPct: number,
   return Math.max(minPct, Math.min(targetPct, maxPct, ceiling));
 }
 
+export type SpinTarget = { low: number; high: number; coast: boolean };
+
 export class FtmsTrainerAdapter implements TrainerAdapter {
+  private advertisedSpin = false;
+  private spinning = false;
+  private spinStatus?: (value: number) => void;
+
+  get supportsSpindown() {
+    return this.advertisedSpin && this.subscribed.has(BLE_UUIDS.FTMS_CONTROL_POINT)
+      && this.subscribed.has(BLE_UUIDS.FTMS_MACHINE_STATUS);
+  }
+
+  async spindown(signal: AbortSignal, progress: (target: SpinTarget) => void, timeoutMs = 120000) {
+    if (!this.supportsSpindown || this.active || this.response || this.spinning || signal.aborted)
+      throw new Error('Spindown unavailable');
+    this.spinning = true;
+    const generation = this.generation;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let requested = false;
+    const cancel = () => this.spinStatus?.(-1);
+    try {
+      await this.sendControlPoint([0]);
+      if (signal.aborted || generation !== this.generation) throw new Error('Cancelled');
+      requested = true;
+      const { data } = await this.sendControlPoint([0x13, 1]);
+      if (signal.aborted || generation !== this.generation) throw new Error('Cancelled');
+      if (data.byteLength !== 7) throw new Error('Missing target speed');
+      const low = data.getUint16(3, true) / 100;
+      const high = data.getUint16(5, true) / 100;
+      if (!low || high < low || high > 100) throw new Error('Invalid target speed');
+      await new Promise<void>((resolve, reject) => {
+        let coast = false;
+        this.spinStatus = status => {
+          if (status === 4) {
+            coast = true;
+            progress({low, high, coast});
+          } else if (status === 2 && coast) resolve();
+          else if (status === 3 || status < 0) reject(new Error(
+            status === -2 ? 'Spindown timed out' : 'Spindown interrupted or failed'));
+        };
+        timer = setTimeout(() => this.spinStatus?.(-2), timeoutMs);
+        signal.addEventListener('abort', cancel);
+        progress({low, high, coast});
+      });
+      if (signal.aborted || generation !== this.generation) throw new Error('Cancelled');
+    } catch (error) {
+      this.spinStatus = undefined;
+      // FTMS Ignore declines a request. Use Stop to interrupt a procedure already started.
+      if (requested && generation === this.generation) {
+        await this.sendControlPoint([8, 1]).catch(() =>
+          this.callbacks.onDiagnosticsEvent?.('Spindown stop unconfirmed'));
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      this.spinStatus = undefined;
+      this.spinning = false;
+    }
+  }
   readonly protocol: ProtocolKind = 'ftms';
   readonly metadata: TrainerAdapterMetadata = {};
   lastPacketAt: number | null = null;
@@ -104,14 +181,15 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
   private services: GattServiceInfo[];
   private active = false;
   private generation = 0;
-  private last?: number;
-  private lastType?: 'power' | 'resistance' | 'grade';
+  private currentTarget?: TrainerTarget;
+  private readonly tracker = new CommandTracker();
   private response?: (data?: DataView) => void;
   private subscribed = new Set<string>();
   private readonly transport: BleTransport;
   private readonly deviceId: string;
   private readonly callbacks: AdapterCallbacks;
   private readonly now: () => number;
+  private options: TrainerAdapterOptions;
 
   constructor(
     transport: BleTransport,
@@ -124,6 +202,29 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
     this.callbacks = callbacks;
     this.services = normalizeServices(services);
     this.now = callbacks.now ?? (() => performance.now());
+    this.options = {
+      confirmationPolicy: 'strict',
+      acknowledgementTimeoutMs: 3000,
+      maxStepWatts: 25,
+      ...callbacks.options
+    };
+  }
+
+  get activeTarget(): TrainerTarget | undefined {
+    return this.currentTarget ? { ...this.currentTarget } : undefined;
+  }
+
+  get commandHistory(): readonly CommandRecord[] {
+    return this.tracker.history;
+  }
+
+  configure(options: TrainerAdapterOptions): void {
+    this.options = { ...this.options, ...options };
+  }
+
+  invalidateTarget(): void {
+    this.currentTarget = undefined;
+    this.tracker.cancelAll(this.now(), 'Target invalidated');
   }
 
   async connect(): Promise<void> {
@@ -132,16 +233,18 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
 
   async disconnect(): Promise<void> {
     this.generation++;
+    this.spinStatus?.(-1);
     this.active = false;
+    this.currentTarget = undefined;
+    this.tracker.cancelAll(this.now(), 'Disconnected');
     this.response?.();
     this.response = undefined;
-    this.last = undefined;
-    this.lastType = undefined;
     await this.dispose();
   }
 
   async discoverCapabilities(): Promise<TrainerCapabilities> {
     const caps = emptyCapabilities();
+    this.advertisedSpin = false;
     caps.powerMeasurement = !!findCharacteristic(this.services, BLE_UUIDS.FTMS_SERVICE, BLE_UUIDS.FTMS_INDOOR_BIKE_DATA);
     caps.cadenceMeasurement = caps.powerMeasurement;
     caps.speedMeasurement = caps.powerMeasurement;
@@ -156,6 +259,7 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
         const featData = await this.transport.read(this.deviceId, BLE_UUIDS.FTMS_SERVICE, BLE_UUIDS.FTMS_FEATURE);
         if (featData.byteLength >= 8) {
           const flags = featData.getUint32(4, true);
+          this.advertisedSpin = !!(flags & 0x8000) && caps.powerMeasurement;
           if (flags & 8) {
             const p = await this.transport.read(this.deviceId, BLE_UUIDS.FTMS_SERVICE, BLE_UUIDS.FTMS_POWER_RANGE)
               .then(range).catch(() => undefined);
@@ -209,44 +313,66 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
         BLE_UUIDS.FTMS_SERVICE,
         BLE_UUIDS.FTMS_MACHINE_STATUS,
         data => {
-          if (!this.active || !data.byteLength) return;
+          if (!data.byteLength) return;
+          if (this.spinning) {
+            const op = data.getUint8(0);
+            if (op === 0x14 && data.byteLength === 2) this.spinStatus?.(data.getUint8(1));
+            if ([1, 2, 3, 255].includes(op)) {
+              this.generation++;
+              this.spinStatus?.(-1);
+              this.response?.();
+            }
+          }
+          if (!this.active) return;
           if ([1, 2, 3, 255].includes(data.getUint8(0))) {
             this.active = false;
+            this.currentTarget = undefined;
+            this.tracker.cancelAll(this.now(), 'Machine status stop/reset');
             this.lastCommandStatus = 'Control interrupted by trainer';
             this.callbacks.onControlInterrupted?.('Trainer reported stop, reset, or control loss.');
           }
         }
-      ).catch(() => {});
-      this.subscribed.add(BLE_UUIDS.FTMS_MACHINE_STATUS);
+      ).then(() => this.subscribed.add(BLE_UUIDS.FTMS_MACHINE_STATUS))
+        .catch(() => this.callbacks.onDiagnosticsEvent?.('Trainer status unavailable'));
     }
   }
 
-  private async sendControlPoint(bytes: number[]): Promise<void> {
+  private async sendControlPoint(bytes: number[]): Promise<{ data: DataView; resultCode: number; latencyMs: number }> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gen = this.generation;
-    const indication = new Promise<void>((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('No control response')), 3000);
+    const timeoutMs = this.options.acknowledgementTimeoutMs ?? 3000;
+    const sentAt = this.now();
+    const indication = new Promise<{ data: DataView; resultCode: number; latencyMs: number }>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('No control response')), timeoutMs);
       this.response = data => {
         if (gen !== this.generation) {
           reject(new Error('Control cancelled'));
           return;
         }
         if (data && data.byteLength >= 3 && data.getUint8(0) === 128 && data.getUint8(1) !== bytes[0]) return;
-        if (data && data.byteLength >= 3 && data.getUint8(0) === 128 && data.getUint8(2) === 1) resolve();
-        else reject(new Error('Control rejected'));
+        const latencyMs = Math.max(0, Math.round(this.now() - sentAt));
+        if (data && data.byteLength >= 3 && data.getUint8(0) === 128) {
+          const code = data.getUint8(2);
+          if (code === 1) resolve({ data, resultCode: code, latencyMs });
+          else if (code === 2) reject(new Error('Control rejected: op code not supported'));
+          else reject(new Error('Control rejected'));
+        } else {
+          reject(new Error('Control rejected'));
+        }
       };
     });
     try {
-      await Promise.all([
+      const [res] = await Promise.all([
         indication,
         this.transport.write(
           this.deviceId,
           BLE_UUIDS.FTMS_SERVICE,
           BLE_UUIDS.FTMS_CONTROL_POINT,
           new DataView(Uint8Array.from(bytes).buffer),
-          3000
+          timeoutMs
         )
       ]);
+      return res;
     } finally {
       clearTimeout(timer);
       this.response = undefined;
@@ -254,6 +380,7 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
   }
 
   async acquireControl(): Promise<boolean> {
+    if (this.spinning) return false;
     if (!this.caps.ergControl && !this.caps.resistanceControl && !this.caps.gradientSimulation) {
       this.lastCommandStatus = 'No controllable FTMS capabilities';
       return false;
@@ -264,12 +391,13 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
       if (gen !== this.generation) return false;
       this.active = true;
       await this.sendControlPoint([7]); // Start / Resume
-      this.last = undefined;
-      this.lastType = undefined;
+      this.currentTarget = undefined;
+      this.tracker.clearFailure();
       this.lastCommandStatus = 'Control acquired';
       return true;
     } catch (err) {
       this.active = false;
+      this.currentTarget = undefined;
       this.lastCommandStatus = err instanceof Error ? err.message : 'Control rejected';
       return false;
     }
@@ -277,96 +405,194 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
 
   async setTargetPower(watts: number, powerCap = 300): Promise<CommandResult> {
     if (!this.active || !this.caps.ranges.power) {
-      return { ok: false, error: 'ERG control unavailable' };
+      return { ok: false, error: 'ERG control unavailable', mode: 'erg', status: 'unsupported' };
     }
+    const now = this.now();
+    const sameModeLast = this.currentTarget?.mode === 'erg' ? this.currentTarget.sent : undefined;
+    const effectiveCap = this.options.profileMaxWatts !== undefined
+      ? Math.min(powerCap, this.options.profileMaxWatts)
+      : powerCap;
+    const { raw, bytes } = controlPacket('power', watts, this.caps.ranges.power, sameModeLast, effectiveCap);
+
+    if (this.currentTarget?.mode === 'erg' && this.currentTarget.sent === raw) {
+      this.tracker.recordUnchanged({ protocol: 'ftms', mode: 'erg', value: raw, now });
+      return { ok: true, raw, mode: 'erg', requested: watts, sent: raw, applied: `${raw} W`, status: 'unchanged' };
+    }
+    if (this.tracker.hasRecentlyFailed('erg', raw)) {
+      return { ok: false, mode: 'erg', requested: watts, sent: raw, status: 'rejected', error: 'Skipping previously rejected target.' };
+    }
+
+    const gen = this.generation;
+    const pending = this.tracker.begin({
+      protocol: 'ftms',
+      mode: 'erg',
+      requested: watts,
+      sent: raw,
+      commandCode: bytes[0],
+      generation: gen,
+      now,
+      timeoutMs: this.options.acknowledgementTimeoutMs ?? 3000,
+      awaitingConfirmation: true
+    });
+    this.callbacks.onCommandEvent?.(pending);
+
     try {
-      const { raw, bytes } = controlPacket('power', watts, this.caps.ranges.power, this.lastType === 'power' ? this.last : undefined, powerCap);
-      if (this.lastType === 'power' && this.last === raw) {
-        return { ok: true, raw, applied: `${raw} W`, status: 'unchanged' };
-      }
-      await this.sendControlPoint(bytes);
-      this.last = raw;
-      this.lastType = 'power';
+      const ack = await this.sendControlPoint(bytes);
+      const done = this.tracker.handleResponse({
+        commandCode: bytes[0],
+        status: 'accepted',
+        at: this.now()
+      }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.currentTarget = { mode: 'erg', requested: watts, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `${raw} W`;
-      this.lastCommandStatus = `ERG ${applied}`;
-      return { ok: true, raw, applied, status: 'accepted' };
+      this.lastCommandStatus = `ERG ${applied} · Accepted`;
+      return { ok: true, raw, mode: 'erg', requested: watts, sent: raw, acknowledged: raw, applied, status: 'accepted', latencyMs: ack.latencyMs, commandId: pending.id };
     } catch (err) {
-      this.active = false;
       const error = err instanceof Error ? err.message : 'Control rejected';
+      const isTimeout = /no control response|timeout/i.test(error);
+      const isUnsupported = /not supported/i.test(error);
+      const done = isTimeout
+        ? this.tracker.checkTimeout(now + (this.options.acknowledgementTimeoutMs ?? 3000) + 1)
+        : this.tracker.handleResponse({ commandCode: bytes[0], status: isUnsupported ? 'unsupported' : 'rejected', reason: error, at: this.now() }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.active = false;
+      this.currentTarget = undefined;
       this.lastCommandStatus = error;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'erg', requested: watts, sent: raw, status: isTimeout ? 'timed-out' : isUnsupported ? 'unsupported' : 'rejected', commandId: pending.id };
     }
   }
 
   async setResistance(value: number): Promise<CommandResult> {
     if (!this.active || !this.caps.ranges.resistance) {
-      return { ok: false, error: 'Resistance control unavailable' };
+      return { ok: false, error: 'Resistance control unavailable', mode: 'resistance', status: 'unsupported' };
     }
+    const now = this.now();
+    const sameModeLast = this.currentTarget?.mode === 'resistance' ? this.currentTarget.sent : undefined;
+    const { raw, bytes } = controlPacket('resistance', value, this.caps.ranges.resistance, sameModeLast);
+
+    if (this.currentTarget?.mode === 'resistance' && this.currentTarget.sent === raw) {
+      this.tracker.recordUnchanged({ protocol: 'ftms', mode: 'resistance', value: raw, now });
+      return { ok: true, raw, mode: 'resistance', requested: value, sent: raw, applied: `Level ${raw / 10}`, status: 'unchanged' };
+    }
+
+    const gen = this.generation;
+    const pending = this.tracker.begin({
+      protocol: 'ftms',
+      mode: 'resistance',
+      requested: value,
+      sent: raw,
+      commandCode: bytes[0],
+      generation: gen,
+      now,
+      timeoutMs: this.options.acknowledgementTimeoutMs ?? 3000,
+      awaitingConfirmation: true
+    });
+    this.callbacks.onCommandEvent?.(pending);
+
     try {
-      const { raw, bytes } = controlPacket('resistance', value, this.caps.ranges.resistance, this.lastType === 'resistance' ? this.last : undefined);
-      if (this.lastType === 'resistance' && this.last === raw) {
-        return { ok: true, raw, applied: `Level ${raw / 10}`, status: 'unchanged' };
-      }
-      await this.sendControlPoint(bytes);
-      this.last = raw;
-      this.lastType = 'resistance';
+      const ack = await this.sendControlPoint(bytes);
+      const done = this.tracker.handleResponse({ commandCode: bytes[0], status: 'accepted', at: this.now() }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.currentTarget = { mode: 'resistance', requested: value, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `Level ${raw / 10}`;
-      this.lastCommandStatus = `Resistance ${applied}`;
-      return { ok: true, raw, applied, status: 'accepted' };
+      this.lastCommandStatus = `Resistance ${applied} · Accepted`;
+      return { ok: true, raw, mode: 'resistance', requested: value, sent: raw, acknowledged: raw, applied, status: 'accepted', latencyMs: ack.latencyMs, commandId: pending.id };
     } catch (err) {
-      this.active = false;
       const error = err instanceof Error ? err.message : 'Control rejected';
+      const isTimeout = /no control response|timeout/i.test(error);
+      const done = isTimeout
+        ? this.tracker.checkTimeout(now + (this.options.acknowledgementTimeoutMs ?? 3000) + 1)
+        : this.tracker.handleResponse({ commandCode: bytes[0], status: 'rejected', reason: error, at: this.now() }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.active = false;
+      this.currentTarget = undefined;
       this.lastCommandStatus = error;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'resistance', requested: value, sent: raw, status: isTimeout ? 'timed-out' : 'rejected', commandId: pending.id };
     }
   }
 
   async setSimulationGrade(gradeRawHundredths: number): Promise<CommandResult> {
     if (!this.active || !this.caps.ranges.grade) {
-      return { ok: false, error: 'Grade simulation unavailable' };
+      return { ok: false, error: 'Grade simulation unavailable', mode: 'gradient', status: 'unsupported' };
     }
+    const now = this.now();
+    const sameModeLast = this.currentTarget?.mode === 'gradient' ? this.currentTarget.sent : undefined;
+    const { raw, bytes } = controlPacket('grade', gradeRawHundredths, this.caps.ranges.grade, sameModeLast);
+
+    if (this.currentTarget?.mode === 'gradient' && this.currentTarget.sent === raw) {
+      this.tracker.recordUnchanged({ protocol: 'ftms', mode: 'gradient', value: raw, now });
+      return { ok: true, raw, mode: 'gradient', requested: gradeRawHundredths, sent: raw, applied: `${raw / 100}%`, status: 'unchanged' };
+    }
+
+    const gen = this.generation;
+    const pending = this.tracker.begin({
+      protocol: 'ftms',
+      mode: 'gradient',
+      requested: gradeRawHundredths,
+      sent: raw,
+      commandCode: bytes[0],
+      generation: gen,
+      now,
+      timeoutMs: this.options.acknowledgementTimeoutMs ?? 3000,
+      awaitingConfirmation: true
+    });
+    this.callbacks.onCommandEvent?.(pending);
+
     try {
-      const { raw, bytes } = controlPacket('grade', gradeRawHundredths, this.caps.ranges.grade, this.lastType === 'grade' ? this.last : undefined);
-      if (this.lastType === 'grade' && this.last === raw) {
-        return { ok: true, raw, applied: `${raw / 100}%`, status: 'unchanged' };
-      }
-      await this.sendControlPoint(bytes);
-      this.last = raw;
-      this.lastType = 'grade';
+      const ack = await this.sendControlPoint(bytes);
+      const done = this.tracker.handleResponse({ commandCode: bytes[0], status: 'accepted', at: this.now() }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.currentTarget = { mode: 'gradient', requested: gradeRawHundredths, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `${raw / 100}%`;
-      this.lastCommandStatus = `Grade ${applied}`;
-      return { ok: true, raw, applied, status: 'accepted' };
+      this.lastCommandStatus = `Grade ${applied} · Accepted`;
+      return { ok: true, raw, mode: 'gradient', requested: gradeRawHundredths, sent: raw, acknowledged: raw, applied, status: 'accepted', latencyMs: ack.latencyMs, commandId: pending.id };
     } catch (err) {
-      this.active = false;
       const error = err instanceof Error ? err.message : 'Control rejected';
+      const isTimeout = /no control response|timeout/i.test(error);
+      const done = isTimeout
+        ? this.tracker.checkTimeout(now + (this.options.acknowledgementTimeoutMs ?? 3000) + 1)
+        : this.tracker.handleResponse({ commandCode: bytes[0], status: 'rejected', reason: error, at: this.now() }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.active = false;
+      this.currentTarget = undefined;
       this.lastCommandStatus = error;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'gradient', requested: gradeRawHundredths, sent: raw, status: isTimeout ? 'timed-out' : 'rejected', commandId: pending.id };
     }
   }
 
   async stop(): Promise<void> {
+    await this.releaseControl();
+  }
+
+  async releaseControl(): Promise<CommandResult> {
     this.generation++;
+    const now = this.now();
     const wasActive = this.active;
     this.active = false;
-    this.last = undefined;
-    this.lastType = undefined;
-    if (!wasActive) return;
+    this.currentTarget = undefined;
+    this.tracker.cancelAll(now, 'Release requested');
+    if (!wasActive) {
+      this.lastCommandStatus = 'Automatic control inactive, resistance unconfirmed';
+      return { ok: false, status: 'unconfirmed', applied: 'Automatic control inactive, resistance unconfirmed' };
+    }
     try {
       await this.sendControlPoint([8, 1]); // Stop or Pause
-      this.lastCommandStatus = 'Stopped';
+      this.lastCommandStatus = 'Trainer acknowledged stop';
+      return { ok: true, status: 'accepted', applied: 'Trainer acknowledged stop' };
     } catch {
-      this.lastCommandStatus = 'Stop unconfirmed';
+      this.lastCommandStatus = 'Unable to confirm resistance release';
+      return { ok: false, status: 'unconfirmed', error: 'Unable to confirm resistance release' };
     }
   }
 
-  async releaseControl(): Promise<void> {
-    await this.stop();
-  }
-
   async dispose(): Promise<void> {
+    this.generation++;
+    this.spinStatus?.(-1);
+    this.response?.();
     for (const ch of this.subscribed) {
       await this.transport.stopNotifications(this.deviceId, BLE_UUIDS.FTMS_SERVICE, ch).catch(() => {});
     }
@@ -387,14 +613,15 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
   private statusWaiter?: (status: FecCommandStatusData) => void;
   private capsReceived?: (data: FecCapabilitiesData) => void;
   private subscribed = false;
-  private lastPowerW?: number;
-  private lastResistancePct?: number;
-  private lastGradePct?: number;
+  private currentTarget?: TrainerTarget;
+  private readonly lastAckSeqByCmd = new Map<number, number>();
+  private readonly tracker = new CommandTracker();
   private writeChain: Promise<void> = Promise.resolve();
   private readonly transport: BleTransport;
   private readonly deviceId: string;
   private readonly callbacks: AdapterCallbacks;
   private readonly now: () => number;
+  private options: TrainerAdapterOptions;
 
   constructor(
     transport: BleTransport,
@@ -407,6 +634,29 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     this.callbacks = callbacks;
     this.services = normalizeServices(services);
     this.now = callbacks.now ?? (() => performance.now());
+    this.options = {
+      confirmationPolicy: 'allow-unconfirmed',
+      acknowledgementTimeoutMs: 2500,
+      maxStepWatts: 25,
+      ...callbacks.options
+    };
+  }
+
+  get activeTarget(): TrainerTarget | undefined {
+    return this.currentTarget ? { ...this.currentTarget } : undefined;
+  }
+
+  get commandHistory(): readonly CommandRecord[] {
+    return this.tracker.history;
+  }
+
+  configure(options: TrainerAdapterOptions): void {
+    this.options = { ...this.options, ...options };
+  }
+
+  invalidateTarget(): void {
+    this.currentTarget = undefined;
+    this.tracker.cancelAll(this.now(), 'Target invalidated');
   }
 
   private get writeChar() {
@@ -421,9 +671,9 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     this.generation++;
     this.active = false;
     this.statusWaiter = undefined;
-    this.lastPowerW = undefined;
-    this.lastResistancePct = undefined;
-    this.lastGradePct = undefined;
+    this.currentTarget = undefined;
+    this.lastAckSeqByCmd.clear();
+    this.tracker.cancelAll(this.now(), 'Disconnected');
     await this.dispose();
   }
 
@@ -544,6 +794,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
 
   private writeFrame(frame: Uint8Array, expectStatus = false, expectedCmd?: number): Promise<FecCommandStatusData | undefined> {
     const gen = this.generation;
+    const timeoutMs = this.options.acknowledgementTimeoutMs ?? 2500;
     return new Promise((resolve, reject) => {
       this.writeChain = this.writeChain.then(async () => {
         if (gen !== this.generation) {
@@ -554,12 +805,33 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
         try {
           let statusPromise: Promise<FecCommandStatusData | undefined> = Promise.resolve(undefined);
           if (expectStatus && expectedCmd !== undefined) {
-            statusPromise = new Promise<FecCommandStatusData>((res, rej) => {
-              timer = setTimeout(() => rej(new Error('FE-C command status timeout')), 2500);
-              this.statusWaiter = s => {
-                if (s.lastCommandId === expectedCmd && s.status !== 'pending') {
-                  res(s);
+            statusPromise = new Promise<FecCommandStatusData | undefined>((res, rej) => {
+              timer = setTimeout(() => {
+                if (this.options.confirmationPolicy === 'strict') {
+                  rej(new Error('FE-C command status timeout'));
+                } else {
+                  res(undefined);
                 }
+              }, timeoutMs);
+              this.statusWaiter = s => {
+                if (gen !== this.generation) return;
+                if (s.lastCommandId !== expectedCmd || s.status === 'pending' || s.status === 'uninitialized') {
+                  return;
+                }
+                // Reject duplicate and older/out-of-order Page 71 sequence numbers using 8-bit modular ordering.
+                const prevSeq = this.lastAckSeqByCmd.get(expectedCmd);
+                const seq = s.sequenceNumber & 0xff;
+                if (prevSeq !== undefined) {
+                  const delta = (seq - prevSeq) & 0xff;
+                  if (delta === 0 || delta >= 128) {
+                    this.callbacks.onDiagnosticsEvent?.(
+                      `Ignored stale/duplicate FE-C Page 71 response for cmd ${expectedCmd} (seq ${seq}, last ${prevSeq})`
+                    );
+                    return;
+                  }
+                }
+                this.lastAckSeqByCmd.set(expectedCmd, seq);
+                res(s);
               };
             });
           }
@@ -579,6 +851,117 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     });
   }
 
+  private async dispatchCommand(
+    mode: TrainerControlMode,
+    requested: number,
+    sent: number,
+    appliedLabel: string,
+    pageCode: number,
+    frame: Uint8Array
+  ): Promise<CommandResult> {
+    const now = this.now();
+    if (this.tracker.hasRecentlyFailed(mode, sent)) {
+      return {
+        ok: false,
+        mode,
+        requested,
+        sent,
+        status: 'rejected',
+        error: 'Skipping previously rejected command.'
+      };
+    }
+
+    const gen = this.generation;
+    const timeoutMs = this.options.acknowledgementTimeoutMs ?? 2500;
+    const pending = this.tracker.begin({
+      protocol: 'fec-ble',
+      mode,
+      requested,
+      sent,
+      commandCode: pageCode,
+      generation: gen,
+      now,
+      timeoutMs,
+      awaitingConfirmation: true
+    });
+    this.callbacks.onCommandEvent?.(pending);
+
+    try {
+      const ack = await this.writeFrame(frame, true, pageCode);
+      if (gen !== this.generation) {
+        return { ok: false, mode, requested, sent, status: 'cancelled', error: 'Command cancelled', commandId: pending.id };
+      }
+
+      const respondedAt = this.now();
+      if (ack && ack.status === 'pass') {
+        const done = this.tracker.handleResponse({
+          commandCode: pageCode,
+          sequenceNumber: ack.sequenceNumber,
+          status: 'accepted',
+          at: respondedAt
+        }, gen);
+        if (done) this.callbacks.onCommandEvent?.(done);
+        this.currentTarget = { mode, requested, sent, acknowledged: sent, timestamp: respondedAt };
+        this.lastCommandStatus = `${appliedLabel} · ${commandStatusLabel('accepted')}`;
+        return {
+          ok: true,
+          raw: sent,
+          mode,
+          requested,
+          sent,
+          acknowledged: sent,
+          applied: appliedLabel,
+          status: 'accepted',
+          latencyMs: done?.latencyMs,
+          commandId: pending.id
+        };
+      }
+
+      // No Page 71 reply within timeout under 'allow-unconfirmed' policy
+      const done = this.tracker.markUnconfirmed(respondedAt, 'No Page 71 confirmation received');
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.currentTarget = { mode, requested, sent, acknowledged: undefined, timestamp: respondedAt };
+      this.lastCommandStatus = `${appliedLabel} · ${commandStatusLabel('unconfirmed')}`;
+      return {
+        ok: true,
+        raw: sent,
+        mode,
+        requested,
+        sent,
+        applied: appliedLabel,
+        status: 'unconfirmed',
+        latencyMs: done?.latencyMs,
+        commandId: pending.id
+      };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'FE-C command failed';
+      const isTimeout = /timeout/i.test(error);
+      const isUnsupported = /not-supported/i.test(error);
+      const done = isTimeout
+        ? this.tracker.checkTimeout(now + timeoutMs + 1)
+        : this.tracker.handleResponse({
+            commandCode: pageCode,
+            status: isUnsupported ? 'unsupported' : 'rejected',
+            reason: error,
+            at: this.now()
+          }, gen);
+      if (done) this.callbacks.onCommandEvent?.(done);
+      this.lastCommandStatus = error;
+      this.active = false;
+      this.currentTarget = undefined;
+      this.callbacks.onControlInterrupted?.(error);
+      return {
+        ok: false,
+        mode,
+        requested,
+        sent,
+        status: isTimeout ? 'timed-out' : isUnsupported ? 'unsupported' : 'rejected',
+        error,
+        commandId: pending.id
+      };
+    }
+  }
+
   async acquireControl(): Promise<boolean> {
     if (!this.writeChar || (!this.caps.ergControl && !this.caps.resistanceControl && !this.caps.gradientSimulation)) {
       this.lastCommandStatus = 'No writable FE-C control';
@@ -586,104 +969,131 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
     this.generation++;
     this.active = true;
-    this.lastPowerW = undefined;
-    this.lastResistancePct = undefined;
-    this.lastGradePct = undefined;
+    this.currentTarget = undefined;
+    this.lastAckSeqByCmd.clear();
+    this.tracker.clearFailure();
     this.lastCommandStatus = 'FE-C control armed (awaiting trainer confirmation on first command)';
     return true;
   }
 
   async setTargetPower(watts: number, powerCap = 300): Promise<CommandResult> {
     if (!this.active || !this.caps.ergControl) {
-      return { ok: false, error: 'FE-C ERG control unavailable' };
+      return { ok: false, error: 'FE-C ERG control unavailable', mode: 'erg', status: 'unsupported' };
     }
     try {
-      const clamped = Math.round(clampSafePowerTarget(watts, powerCap, this.lastPowerW));
-      if (this.lastPowerW === clamped) {
-        return { ok: true, raw: clamped, applied: `${clamped} W`, status: 'unchanged' };
+      const rangeLimits = this.caps.ranges.power ?? { min: 0, max: 1000, step: 1 };
+      const transitioned = clampPowerTransition({
+        requestedW: watts,
+        range: rangeLimits,
+        limits: {
+          trainerMaxW: rangeLimits.max,
+          riderMaxW: powerCap,
+          profileMaxW: this.options.profileMaxWatts
+        },
+        lastTarget: this.currentTarget,
+        maxStepW: this.options.maxStepWatts
+      });
+      const clamped = Math.round(transitioned.value);
+      if (this.currentTarget?.mode === 'erg' && this.currentTarget.sent === clamped) {
+        this.tracker.recordUnchanged({ protocol: 'fec-ble', mode: 'erg', value: clamped, now: this.now() });
+        return { ok: true, raw: clamped, mode: 'erg', requested: watts, sent: clamped, applied: `${clamped} W`, status: 'unchanged' };
       }
       const frame = encodeTargetPower(clamped);
-      await this.writeFrame(frame, false, FEC_PAGE.TARGET_POWER);
-      this.lastPowerW = clamped;
-      this.lastCommandStatus = `FE-C target sent: ${clamped} W`;
-      return { ok: true, raw: clamped, applied: `${clamped} W`, status: 'sent' };
+      return await this.dispatchCommand('erg', watts, clamped, `${clamped} W`, FEC_PAGE.TARGET_POWER, frame);
     } catch (err) {
       const error = err instanceof Error ? err.message : 'FE-C command failed';
       this.lastCommandStatus = error;
       this.active = false;
+      this.currentTarget = undefined;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'erg', status: 'rejected' };
     }
   }
 
   async setResistance(percent: number): Promise<CommandResult> {
     if (!this.active || !this.caps.resistanceControl) {
-      return { ok: false, error: 'FE-C resistance control unavailable' };
+      return { ok: false, error: 'FE-C resistance control unavailable', mode: 'resistance', status: 'unsupported' };
     }
     try {
-      const clamped = Math.max(0, Math.min(100, Math.round(percent * 2) / 2));
-      if (this.lastResistancePct === clamped) {
-        return { ok: true, raw: clamped * 10, applied: `${clamped}%`, status: 'unchanged' };
+      const clamped = clampResistanceTransition({
+        requestedPct: percent,
+        minPct: 0,
+        maxPct: 100,
+        stepPct: 0.5,
+        lastTarget: this.currentTarget
+      });
+      if (this.currentTarget?.mode === 'resistance' && this.currentTarget.sent === clamped) {
+        this.tracker.recordUnchanged({ protocol: 'fec-ble', mode: 'resistance', value: clamped, now: this.now() });
+        return { ok: true, raw: clamped * 10, mode: 'resistance', requested: percent, sent: clamped, applied: `${clamped}%`, status: 'unchanged' };
       }
       const frame = encodeBasicResistance(clamped);
-      await this.writeFrame(frame, false, FEC_PAGE.BASIC_RESISTANCE);
-      this.lastResistancePct = clamped;
-      this.lastCommandStatus = `FE-C resistance sent: ${clamped}%`;
-      return { ok: true, raw: clamped * 10, applied: `${clamped}%`, status: 'sent' };
+      const res = await this.dispatchCommand('resistance', percent, clamped, `${clamped}%`, FEC_PAGE.BASIC_RESISTANCE, frame);
+      return { ...res, raw: clamped * 10 };
     } catch (err) {
       const error = err instanceof Error ? err.message : 'FE-C resistance failed';
       this.lastCommandStatus = error;
       this.active = false;
+      this.currentTarget = undefined;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'resistance', status: 'rejected' };
     }
   }
 
   async setSimulationGrade(gradeRawHundredths: number): Promise<CommandResult> {
     if (!this.active || !this.caps.gradientSimulation) {
-      return { ok: false, error: 'FE-C grade simulation unavailable' };
+      return { ok: false, error: 'FE-C grade simulation unavailable', mode: 'gradient', status: 'unsupported' };
     }
     try {
       const gradePct = gradeRawHundredths / 100;
       const minPct = (this.caps.ranges.grade?.min ?? -1000) / 100;
       const maxPct = (this.caps.ranges.grade?.max ?? 2000) / 100;
-      const clampedPct = Math.round(clampSafeGradeTarget(gradePct, minPct, maxPct, this.lastGradePct) * 100) / 100;
-      if (this.lastGradePct === clampedPct) {
-        return { ok: true, raw: Math.round(clampedPct * 100), applied: `${clampedPct}%`, status: 'unchanged' };
+      const sameModeLast = this.currentTarget?.mode === 'gradient' ? this.currentTarget.sent : undefined;
+      const clampedPct = Math.round(clampSafeGradeTarget(gradePct, minPct, maxPct, sameModeLast) * 100) / 100;
+      if (this.currentTarget?.mode === 'gradient' && this.currentTarget.sent === clampedPct) {
+        this.tracker.recordUnchanged({ protocol: 'fec-ble', mode: 'gradient', value: clampedPct, now: this.now() });
+        return { ok: true, raw: Math.round(clampedPct * 100), mode: 'gradient', requested: gradePct, sent: clampedPct, applied: `${clampedPct}%`, status: 'unchanged' };
       }
       const frame = encodeTrackResistance(clampedPct);
-      await this.writeFrame(frame, false, FEC_PAGE.TRACK_RESISTANCE);
-      this.lastGradePct = clampedPct;
-      this.lastCommandStatus = `FE-C grade sent: ${clampedPct}%`;
-      return { ok: true, raw: Math.round(clampedPct * 100), applied: `${clampedPct}%`, status: 'sent' };
+      const res = await this.dispatchCommand('gradient', gradePct, clampedPct, `${clampedPct}%`, FEC_PAGE.TRACK_RESISTANCE, frame);
+      return { ...res, raw: Math.round(clampedPct * 100) };
     } catch (err) {
       const error = err instanceof Error ? err.message : 'FE-C grade failed';
       this.lastCommandStatus = error;
       this.active = false;
+      this.currentTarget = undefined;
       this.callbacks.onControlInterrupted?.(error);
-      return { ok: false, error };
+      return { ok: false, error, mode: 'gradient', status: 'rejected' };
     }
   }
 
   async stop(): Promise<void> {
+    await this.releaseControl();
+  }
+
+  async releaseControl(): Promise<CommandResult> {
     this.generation++;
+    const now = this.now();
     const wasActive = this.active;
     this.active = false;
-    this.lastPowerW = undefined;
-    this.lastResistancePct = undefined;
-    this.lastGradePct = undefined;
-    if (!wasActive || !this.writeChar) return;
+    this.currentTarget = undefined;
+    this.tracker.cancelAll(now, 'Release requested');
+    if (!this.writeChar) {
+      this.lastCommandStatus = 'Unable to send release request';
+      return { ok: false, status: 'unconfirmed', error: 'Unable to send release request' };
+    }
+    if (!wasActive) {
+      this.lastCommandStatus = 'Automatic control inactive, resistance unconfirmed';
+      return { ok: false, status: 'unconfirmed', applied: 'Automatic control inactive, resistance unconfirmed' };
+    }
     // Best-effort safe load reduction (0% basic resistance). Do NOT claim physical release is confirmed.
     try {
       await this.writeRaw(encodeBasicResistance(0));
-      this.lastCommandStatus = 'Stop sent (0% resistance requested; physical release unconfirmed)';
+      this.lastCommandStatus = 'Release requested (0% resistance sent; physical release unconfirmed)';
+      return { ok: true, status: 'unconfirmed', applied: 'Release requested · Physical release unconfirmed' };
     } catch {
-      this.lastCommandStatus = 'Stop failed (physical load may remain)';
+      this.lastCommandStatus = 'Unable to confirm resistance release';
+      return { ok: false, status: 'unconfirmed', error: 'Unable to confirm resistance release' };
     }
-  }
-
-  async releaseControl(): Promise<void> {
-    await this.stop();
   }
 
   async dispose(): Promise<void> {
@@ -699,6 +1109,8 @@ export class ReadOnlyTrainerAdapter implements TrainerAdapter {
   readonly metadata: TrainerAdapterMetadata = {};
   lastPacketAt: number | null = null;
   lastCommandStatus = 'Read-only mode';
+  readonly activeTarget: TrainerTarget | undefined = undefined;
+  readonly commandHistory: readonly CommandRecord[] = [];
   private readonly services: GattServiceInfo[];
 
   constructor(
@@ -726,11 +1138,11 @@ export class ReadOnlyTrainerAdapter implements TrainerAdapter {
 
   async subscribeTelemetry(_handler: (reading: TelemetryReading) => void): Promise<void> {}
   async acquireControl(): Promise<boolean> { return false; }
-  async setTargetPower(): Promise<CommandResult> { return { ok: false, error: 'Read-only device' }; }
-  async setResistance(): Promise<CommandResult> { return { ok: false, error: 'Read-only device' }; }
-  async setSimulationGrade(): Promise<CommandResult> { return { ok: false, error: 'Read-only device' }; }
+  async setTargetPower(): Promise<CommandResult> { return { ok: false, error: 'Read-only device', status: 'unsupported' }; }
+  async setResistance(): Promise<CommandResult> { return { ok: false, error: 'Read-only device', status: 'unsupported' }; }
+  async setSimulationGrade(): Promise<CommandResult> { return { ok: false, error: 'Read-only device', status: 'unsupported' }; }
   async stop(): Promise<void> {}
-  async releaseControl(): Promise<void> {}
+  async releaseControl(): Promise<CommandResult> { return { ok: true, status: 'sent' }; }
   async dispose(): Promise<void> {}
 }
 

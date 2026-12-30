@@ -126,6 +126,7 @@
   </div>
   @if (ride().mode !== 'Simulator') {
     <button type="button" class="m3-card mt-2 w-full rounded-full" (click)="download('json')">JSON</button>
+    <ride-trainer-report [ride]="ride()" />
     @if (finished()) { <ride-intervals [ride]="ride()" /> }
   } @else {
     <p class="mt-3 mb-0 text-center text-xs text-muted">Only hardware-recorded rides can be exported to FIT, TCX or Intervals.icu.</p>

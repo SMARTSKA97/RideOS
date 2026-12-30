@@ -4,9 +4,11 @@ import { Navigation } from '../../../core/navigation';
 import { Settings } from '../../../core/settings';
 import { getFtpTestSpec } from '@workout/ftp';
 import { coachingCue, powerZoneColor } from '@workout/metrics';
+import { TrainerControls } from './trainer-controls/trainer-controls';
 
 @Component({
   selector: 'ride-active-page',
+  imports: [TrainerControls],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './active-ride.html'
 })

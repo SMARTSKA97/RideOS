@@ -1,6 +1,6 @@
 # RideOS
 
-**RideOS v1.2.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
+**RideOS v1.3.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
 
 It connects directly to real Bluetooth cycling hardware — **Smart trainers (FTMS and FE-C over BLE candidate support)** and **Classic speed, cadence, power, and heart rate sensors** — with structured workouts, FTP tests, GPX/TCX/FIT routes, Strava/Intervals.icu compatible exports, and optional self-hosted cloud sync.
 
@@ -134,6 +134,13 @@ tests/                Deterministic Node test suite (35/35 passing)
 - DFU (`0xFE59`), Nordic UART (`6e400001-...`), and proprietary characteristics (`8ce5cc01-...`) are never accessed automatically.
 
 ## Handoff Log
+
+- **v1.3.0 guided spindown** — Open Devices → Trainer settings or a due Home reminder before starting a ride. With a trainer advertising FTMS spindown and working control and status subscriptions, choose Calibrate trainer. Warm up per the manufacturer, follow the trainer’s speed range and coast when prompted. Only a stop-pedalling cue followed by trainer success saves a date automatically. Cancellation or timeout requests a stop. Wait for the wheel to stop before retrying. Simulated Bluetooth tests cover this flow. Physical verification is pending.
+- **Other connections** — FE-C over BLE still uses manual logging. The [D500/D900 guide](https://support.decathlon.co.uk/van-rysel-d500-d900) recommends OneLap Fit before first use and roughly every two weeks. Record successful external calibration in Trainer settings. Other trainers default to reminders off. Power-meter zero offset is tracked separately.
+
+- **v1.3.0 Android data retention** — RideOS requests the system option to keep local app data during uninstall. Availability depends on the Android uninstaller. Before uninstalling, use Profile → Backup → Export and save the file outside RideOS. To verify on a test device, create a sample workout, select Keep app data during uninstall, reinstall the same signed build and check the workout library. Physical verification pending.
+
+- **v1.3.0** — Smart trainer control & reliability: fixed control failure pause bug (`TrainerControl` / `RideSession`), added FE-C Page 71 & FTMS command acknowledgement tracking with stale/duplicate rejection and bounded timeouts, fixed mode-switching stale target reuse (`ERG → Resistance → ERG`), added pure trainer control modules (`src/workout/trainer/`), ERG low-cadence protection, stabilized route gradient controller, trainer settings & capability confidence matrix, live **Release trainer** control, recovery cards (**Trainer control lost**, **Cadence dropping**, **Trainer reconnected**), local trainer diagnostics export, and post-ride trainer performance report. Physical D900 command tests remain required before marking D900 control modes as confirmed.
 
 - **v1.2.0 candidate** — [Release plan and physical acceptance checks](ROADMAP.md). Metric cards follow selected sources. External HR takes precedence over automatic relay assignment. FE-C source flags, stale readings, measured zeros and manual overrides have regression coverage. Clean install, 62 tests and Angular build passed. Repeat the two-device check on the release candidate before publishing.
 

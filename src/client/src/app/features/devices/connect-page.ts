@@ -4,6 +4,7 @@ import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
 import { metricState, type Metric, type Mode, type Sensor } from '@workout/sensors';
 import type { GattCharacteristicProperties } from '@workout/ble-protocols';
+import { TrainerSettings } from './trainer-settings/trainer-settings';
 
 type CardRole = 'trainer' | Metric;
 
@@ -21,6 +22,7 @@ interface SensorCardInfo {
 
 @Component({
   selector: 'ride-connect-page',
+  imports: [TrainerSettings],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './connect-page.html'
 })
