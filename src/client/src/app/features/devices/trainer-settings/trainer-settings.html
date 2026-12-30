@@ -21,10 +21,10 @@
       </div>
     }
 
-    <div class="grid grid-cols-2 gap-2">
-      <label class="rounded-2xl bg-canvas p-2.5">
-        <span class="block text-[10px] font-bold text-muted uppercase">Preferred mode</span>
-        <select class="mt-1 w-full rounded-lg border border-line bg-panel px-2 py-1.5 text-xs text-[#f4f7f5]"
+    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      <label class="block rounded-2xl bg-canvas p-3">
+        <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Preferred mode</span>
+        <select class="mt-1.5 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs text-[#f4f7f5]"
           [value]="p.preferredMode" (change)="setMode($any($event.target).value)">
           <option value="erg">ERG</option>
           <option value="resistance">Resistance</option>
@@ -32,22 +32,22 @@
           <option value="guidance">Guidance only</option>
         </select>
       </label>
-      <label class="rounded-2xl bg-canvas p-2.5">
-        <span class="block text-[10px] font-bold text-muted uppercase">Max ERG power (W)</span>
+      <label class="block rounded-2xl bg-canvas p-3">
+        <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Max ERG power (W)</span>
         <input type="number" min="100" max="1200" step="10"
-          class="mt-1 w-full rounded-lg border border-line bg-panel px-2 py-1.5 text-xs tabular-nums text-[#f4f7f5]"
+          class="mt-1.5 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs tabular-nums text-[#f4f7f5]"
           [value]="p.maxErgPowerW" (change)="setMaxErg($any($event.target).valueAsNumber)">
       </label>
     </div>
 
-    <div class="rounded-2xl bg-canvas p-2.5">
-      <div class="mb-1.5 flex items-center justify-between">
-        <span class="text-[10px] font-bold text-muted uppercase">Hill difficulty</span>
+    <div class="rounded-2xl bg-canvas p-3">
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-[0.625rem] font-bold tracking-wider text-muted uppercase">Hill difficulty</span>
         <span class="font-bold tabular-nums text-accent">{{p.hillDifficultyPct}}%</span>
       </div>
-      <div class="grid grid-cols-4 gap-1">
+      <div class="grid grid-cols-4 gap-1.5">
         @for (pct of hills; track pct) {
-          <button type="button" class="rounded-full border border-line py-1.5 text-[11px] font-bold"
+          <button type="button" class="rounded-full border border-line py-1.5 text-[0.6875rem] font-bold"
             [class.bg-accent]="p.hillDifficultyPct === pct"
             [class.text-black]="p.hillDifficultyPct === pct"
             [class.bg-panel]="p.hillDifficultyPct !== pct"
@@ -56,38 +56,38 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-2">
-      <label class="rounded-2xl bg-canvas p-2.5">
-        <span class="block text-[10px] font-bold text-muted uppercase">Transition speed</span>
-        <select class="mt-1 w-full rounded-lg border border-line bg-panel px-2 py-1.5 text-xs text-[#f4f7f5]"
+    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      <label class="block rounded-2xl bg-canvas p-3">
+        <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Transition speed</span>
+        <select class="mt-1.5 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs text-[#f4f7f5]"
           [value]="p.powerTransitionSpeed" (change)="setTransition($any($event.target).value)">
           <option value="gentle">Gentle (15 W/step)</option>
           <option value="balanced">Balanced (25 W/step)</option>
           <option value="fast">Fast (40 W/step)</option>
         </select>
       </label>
-      <label class="rounded-2xl bg-canvas p-2.5">
-        <span class="block text-[10px] font-bold text-muted uppercase">Starting resistance (%)</span>
+      <label class="block rounded-2xl bg-canvas p-3">
+        <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Starting resistance (%)</span>
         <input type="number" min="0" max="50" step="5"
-          class="mt-1 w-full rounded-lg border border-line bg-panel px-2 py-1.5 text-xs tabular-nums text-[#f4f7f5]"
+          class="mt-1.5 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs tabular-nums text-[#f4f7f5]"
           [value]="p.startingResistancePct" (change)="setStartRes($any($event.target).valueAsNumber)">
       </label>
     </div>
 
-    <div class="space-y-2 rounded-2xl bg-canvas p-3">
-      <label class="flex items-center justify-between gap-2">
-        <span>Low-cadence protection (ERG)</span>
-        <input type="checkbox" class="accent-accent" [checked]="p.lowCadenceProtection"
+    <div class="space-y-2.5 rounded-2xl bg-canvas p-3.5">
+      <label class="flex items-center justify-between gap-3">
+        <span class="text-xs font-medium text-[#f4f7f5]">Low-cadence protection (ERG)</span>
+        <input type="checkbox" role="switch" [checked]="p.lowCadenceProtection"
           (change)="prefs.update({ lowCadenceProtection: $any($event.target).checked })">
       </label>
-      <label class="flex items-center justify-between gap-2">
-        <span>Auto reconnect on drop</span>
-        <input type="checkbox" class="accent-accent" [checked]="p.autoReconnect"
+      <label class="flex items-center justify-between gap-3">
+        <span class="text-xs font-medium text-[#f4f7f5]">Auto reconnect on drop</span>
+        <input type="checkbox" role="switch" [checked]="p.autoReconnect"
           (change)="prefs.update({ autoReconnect: $any($event.target).checked })">
       </label>
-      <label class="flex items-center justify-between gap-2">
-        <span>Require strict command ack</span>
-        <input type="checkbox" class="accent-accent" [checked]="p.controlConfirmation === 'strict'"
+      <label class="flex items-center justify-between gap-3">
+        <span class="text-xs font-medium text-[#f4f7f5]">Require strict command ack</span>
+        <input type="checkbox" role="switch" [checked]="p.controlConfirmation === 'strict'"
           (change)="setStrictAck($any($event.target).checked)">
       </label>
     </div>

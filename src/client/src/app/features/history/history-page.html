@@ -49,16 +49,16 @@
       </div>
     </div>
 
-    <!-- Phase 4: Summary tiles, Personal Records & 28-day heatmap -->
+    <!-- Phase 4: Responsive Summary tiles, Personal Records & 28-day heatmap -->
     @if (store.history().length) {
       @let sum = summaryStats();
-      <section class="mb-4 rounded-[26px] border border-line bg-panel p-4">
-        <div class="grid grid-cols-5 gap-1.5 text-center">
-          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums text-accent">{{sum.rides}}</strong><span class="text-[10px] text-muted">RIDES</span></div>
-          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{formatDuration(sum.seconds)}}</strong><span class="text-[10px] text-muted">TIME</span></div>
-          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.workKj}}</strong><span class="text-[10px] text-muted">kJ</span></div>
-          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.distanceKm}}</strong><span class="text-[10px] text-muted">KM</span></div>
-          <div class="rounded-2xl bg-canvas py-2"><strong class="block text-sm tabular-nums">{{sum.elevationM}} m</strong><span class="text-[10px] text-muted">ELEV</span></div>
+      <section class="cockpit-card mb-4 p-4">
+        <div class="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums text-accent">{{sum.rides}}</strong><span class="text-[0.625rem] text-muted">RIDES</span></div>
+          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{formatDuration(sum.seconds)}}</strong><span class="text-[0.625rem] text-muted">TIME</span></div>
+          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{sum.workKj}}</strong><span class="text-[0.625rem] text-muted">kJ</span></div>
+          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{sum.distanceKm}}</strong><span class="text-[0.625rem] text-muted">KM</span></div>
+          <div class="col-span-2 rounded-2xl bg-canvas py-2.5 sm:col-span-1"><strong class="block text-sm tabular-nums">{{sum.elevationM}} m</strong><span class="text-[0.625rem] text-muted">ELEV</span></div>
         </div>
         <div class="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
           @for (pr of prs(); track pr.seconds) {
@@ -136,8 +136,8 @@
       </div>
     } @else {
       <div class="rounded-3xl border border-dashed border-line bg-panel/60 p-8 text-center">
-        <p class="mt-0 mb-4 text-sm text-muted">Your completed and imported rides will appear here.</p>
-        <button type="button" class="rounded-2xl bg-accent px-5 py-3 text-sm font-bold text-black" (click)="nav.go('home')">
+        <p class="mt-0 mb-4 text-balance text-sm text-muted">Your completed and imported rides will appear here.</p>
+        <button type="button" class="rounded-full bg-accent px-5 py-3 text-sm font-bold text-black" (click)="nav.go('home')">
           Start your first ride
         </button>
       </div>

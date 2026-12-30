@@ -57,6 +57,12 @@ export class RideSession implements OnDestroy {
   readonly displayWatts = signal<number | null>(null);
   readonly blockStatuses = signal<('hit' | 'miss' | 'pending')[]>([]);
   readonly liveTrace = signal<{ target: number; actual: number | null }[]>([]);
+  readonly telemetryTrace = signal<{
+    watts: number | null;
+    cadence: number | null;
+    hr: number | null;
+    speedKmh: number | null;
+  }[]>([]);
   readonly hydrationAlert = signal(false);
   readonly nutritionAlert = signal(false);
   readonly cadenceProtectionState = signal<CadenceProtectionState>('normal');
@@ -204,8 +210,18 @@ export class RideSession implements OnDestroy {
     this.freeTargetCadence.update(v => Math.max(40, Math.min(140, v + deltaRpm)));
   }
 
+  setResistanceLevel(percent: number) {
+    if (!Number.isFinite(percent)) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(percent * 2) / 2));
+    this.course.level.set(clamped);
+    if (this.control.active() && !this.course.routing() && this.control.capabilities().resistance) {
+      const limits = this.control.capabilities().resistance!;
+      this.control.set('resistance', limits.min + clamped / 100 * (limits.max - limits.min));
+    }
+  }
+
   adjustResistance(deltaPct: number) {
-    this.course.level.update(v => Math.max(0, Math.min(100, Math.round((v + deltaPct) * 2) / 2)));
+    this.setResistanceLevel(this.course.level() + deltaPct);
   }
 
   setControlMode(mode: 'erg' | 'resistance' | 'guidance') {
@@ -404,6 +420,7 @@ export class RideSession implements OnDestroy {
     this.displayWatts.set(null);
     this.blockStatuses.set([]);
     this.liveTrace.set([]);
+    this.telemetryTrace.set([]);
     this.hydrationAlert.set(false);
     this.nutritionAlert.set(false);
     this.elapsed.set(0);
@@ -662,6 +679,13 @@ export class RideSession implements OnDestroy {
       if (this.powerWindow.length > 10) this.powerWindow.shift();
       this.displayWatts.set(rollingAverage(this.powerWindow, this.settings.value().powerSmoothing));
       this.liveTrace.update(list => [...list.slice(-59), { target: liveCur.target, actual: liveCur.watts }]);
+      const snapLive = this.devices.live();
+      this.telemetryTrace.update(list => [...list.slice(-89), {
+        watts: liveCur.watts,
+        cadence: liveCur.cadence,
+        hr: snapLive.hr ?? null,
+        speedKmh: snapLive.speed === undefined ? null : Math.round(snapLive.speed * 36) / 10
+      }]);
 
       // Configurable hydration & nutrition reminders (each displays for 15 active seconds).
       const prefs = this.settings.value();

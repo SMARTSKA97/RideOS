@@ -1,157 +1,273 @@
-<main class="page-enter mx-auto flex min-h-dvh w-full max-w-[900px] flex-col justify-between px-4 pt-4 pb-6">
-  <!-- Minimal header -->
-  <div class="flex items-center justify-between gap-3">
-    <h1 class="my-0 min-w-0 truncate text-lg font-bold">{{session.workoutTitle()}}</h1>
+<main class="page-enter mx-auto flex min-h-dvh w-full max-w-[54rem] flex-col justify-between gap-3 px-4 pt-4 pb-6">
+  <!-- Minimalist top bar -->
+  <header class="flex items-center justify-between gap-3">
+    <div class="flex min-w-0 items-center gap-2.5">
+      <span class="flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-1 text-[0.6875rem] font-bold tracking-wider uppercase"
+        [class.border-accent/60]="control.active()"
+        [class.text-accent]="control.active()"
+        [class.text-muted]="!control.active()">
+        <i class="size-1.5 rounded-full" [class.bg-accent]="control.active()" [class.bg-muted]="!control.active()"></i>
+        {{modeBadge()}}
+      </span>
+      <h1 class="my-0 min-w-0 truncate text-base font-bold text-[#f6f9f7]">{{session.workoutTitle()}}</h1>
+    </div>
     <div class="flex shrink-0 items-center gap-2">
-      <button type="button" class="rounded-full border border-line bg-panel px-3.5 py-1.5 text-xs text-muted" (click)="exitWithoutSaving()">Exit</button>
+      <strong class="text-lg font-bold tabular-nums text-accent">{{course.open() ? time(ride().t) : time(ride().left)}}</strong>
+      <button type="button" class="rounded-full border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-muted" (click)="exitWithoutSaving()">Exit</button>
     </div>
-  </div>
+  </header>
 
-  <!-- Live status pill: Auto-pause, Ramp auto-stop, Low battery, Power/Cadence warning -->
-  <div class="mt-2 min-h-9 space-y-1">
-    @if (devices.lowBatterySensors().length) {
-      <div role="status" class="rounded-full border border-amber-400/40 bg-amber-950/40 px-3 py-1 text-center text-[11px] font-semibold text-amber-200">
-        Low battery · {{devices.lowBatterySensors()[0].name}} ({{devices.lowBatterySensors()[0].battery}}%)
-      </div>
-    }
-    @if (session.hydrationAlert()) {
-      <div role="status" class="rounded-full border border-sky-400/40 bg-sky-950/50 px-3 py-1 text-center text-[11px] font-semibold text-sky-200">
-        Hydrate · Take a sip
-      </div>
-    }
-    @if (session.nutritionAlert()) {
-      <div role="status" class="rounded-full border border-amber-400/40 bg-amber-950/50 px-3 py-1 text-center text-[11px] font-semibold text-amber-200">
-        Fuel · Take carbs
-      </div>
-    }
-    @if (session.autoPaused()) {
-      <div role="status" class="rounded-full border border-amber-400/50 bg-amber-950/60 px-4 py-2 text-center text-xs font-bold text-amber-200">
-        Auto-paused · Pedal to resume
-      </div>
-    } @else if (session.rampCountdown() !== null) {
-      <div role="alert" class="rounded-full border border-accent bg-panel px-4 py-2 text-center text-xs font-bold text-accent">
-        Ending Ramp FTP · {{session.rampCountdown()}} s
-      </div>
-    } @else if (cueAlert(); as alert) {
-      <div role="status" class="rounded-full border px-4 py-2 text-center text-xs font-bold transition-colors"
-        [class.bg-amber-500/20]="alert.kind !== 'ok'"
-        [class.text-amber-200]="alert.kind !== 'ok'"
-        [class.border-amber-400/40]="alert.kind !== 'ok'"
-        [class.bg-accent/15]="alert.kind === 'ok'"
-        [class.text-accent]="alert.kind === 'ok'"
-        [class.border-accent/30]="alert.kind === 'ok'">
-        {{alert.message}}
-      </div>
-    }
-  </div>
-
-  <!-- Telemetry HUD (adapts cleanly to full-screen landscape layout) -->
-  <section class="my-3 rounded-[30px] border border-line bg-panel p-5 landscape:grid landscape:grid-cols-2 landscape:items-center landscape:gap-5">
-    <div>
-    <div class="mb-4 flex items-baseline justify-between gap-2">
-      <strong class="truncate text-base font-bold text-[#f4f7f5]">{{ride().name}}</strong>
-      <strong class="shrink-0 text-3xl font-bold tabular-nums text-accent">
-        {{course.open() ? time(ride().t) : time(ride().left)}}
-      </strong>
+  <!-- Compact live status pills (only when active) -->
+  @if (devices.lowBatterySensors().length || session.hydrationAlert() || session.nutritionAlert() || session.autoPaused() || session.rampCountdown() !== null || cueAlert()) {
+    <div class="space-y-1.5">
+      @if (devices.lowBatterySensors().length) {
+        <div role="status" class="rounded-full border border-amber-400/40 bg-amber-950/40 px-3.5 py-1.5 text-center text-xs font-semibold text-amber-200">
+          Low battery · {{devices.lowBatterySensors()[0].name}} ({{devices.lowBatterySensors()[0].battery}}%)
+        </div>
+      }
+      @if (session.hydrationAlert()) {
+        <div role="status" class="rounded-full border border-sky-400/40 bg-sky-950/50 px-3.5 py-1.5 text-center text-xs font-semibold text-sky-200">
+          Hydrate · Take a sip
+        </div>
+      }
+      @if (session.nutritionAlert()) {
+        <div role="status" class="rounded-full border border-amber-400/40 bg-amber-950/50 px-3.5 py-1.5 text-center text-xs font-semibold text-amber-200">
+          Fuel · Take carbs
+        </div>
+      }
+      @if (session.autoPaused()) {
+        <div role="status" class="rounded-full border border-amber-400/50 bg-amber-950/60 px-4 py-2 text-center text-xs font-bold text-amber-200">
+          Auto-paused · Pedal to resume
+        </div>
+      } @else if (session.rampCountdown() !== null) {
+        <div role="alert" class="rounded-full border border-accent bg-panel px-4 py-2 text-center text-xs font-bold text-accent">
+          Ending Ramp FTP · {{session.rampCountdown()}} s
+        </div>
+      } @else if (cueAlert(); as alert) {
+        <div role="status" class="rounded-full border px-4 py-1.5 text-center text-xs font-bold"
+          [class.bg-amber-500/20]="alert.kind !== 'ok'"
+          [class.text-amber-200]="alert.kind !== 'ok'"
+          [class.border-amber-400/40]="alert.kind !== 'ok'"
+          [class.bg-accent/15]="alert.kind === 'ok'"
+          [class.text-accent]="alert.kind === 'ok'"
+          [class.border-accent/30]="alert.kind === 'ok'">
+          {{alert.message}}
+        </div>
+      }
     </div>
+  }
 
-    <div class="grid grid-cols-3 gap-2.5 text-center">
-      <!-- Zone-colored Power tile + tappable 1s/3s/10s smoothing + live zone bar -->
-      <button type="button" class="m3-card relative overflow-hidden rounded-2xl border border-transparent bg-canvas py-4"
-        (click)="session.cycleSmoothing()" title="Toggle power smoothing">
-        <span class="block text-[10px] font-bold tracking-wider text-muted uppercase">W · {{settings.value().powerSmoothing}}s</span>
-        <output class="block text-[clamp(28px,7vw,54px)] font-bold leading-tight tabular-nums transition-colors"
-          [style.color]="powerColor()">{{shownWatts() ?? '–'}}</output>
-        <i class="absolute right-3 bottom-1.5 left-3 h-1 rounded-full transition-colors" [style.background]="powerColor()"></i>
-      </button>
-      <div class="rounded-2xl bg-canvas py-4">
-        <span class="block text-[10px] font-bold tracking-wider text-muted uppercase">Target</span>
-        <output class="block text-[clamp(28px,7vw,54px)] font-bold leading-tight tabular-nums text-accent">{{ride().target || '–'}}</output>
+  <!-- Route Ride: Clean Map + RideWithGPS-style Grade-Colored Elevation Profile -->
+  @if (course.routing() && course.route(); as route) {
+    <section class="cockpit-card overflow-hidden">
+      @if (routeMap(); as map) {
+        <div class="relative bg-[radial-gradient(circle_at_50%_40%,rgba(193,250,105,0.05),transparent_72%)]">
+          <svg [attr.viewBox]="'0 0 ' + map.width + ' ' + map.height" class="block h-40 w-full sm:h-48" role="img" aria-label="Live route map">
+            <line x1="0" [attr.y1]="map.height / 2" [attr.x2]="map.width" [attr.y2]="map.height / 2" stroke="rgba(255,255,255,0.05)" stroke-dasharray="4 6"/>
+            <line [attr.x1]="map.width / 2" y1="0" [attr.x2]="map.width / 2" [attr.y2]="map.height" stroke="rgba(255,255,255,0.05)" stroke-dasharray="4 6"/>
+            <polyline [attr.points]="map.path" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline [attr.points]="map.path" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+            <circle [attr.cx]="map.start.x" [attr.cy]="map.start.y" r="4.5" fill="#10b981" stroke="#090c0e" stroke-width="2"/>
+            @if (riderMapPoint(); as pt) {
+              <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="10" fill="var(--accent)" opacity="0.28"/>
+              <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="5.5" fill="#ffffff" stroke="#090c0e" stroke-width="2.5"/>
+            }
+          </svg>
+          <div class="pointer-events-none absolute top-3 left-3 rounded-full bg-canvas/85 px-2.5 py-1 text-[0.6875rem] font-semibold tabular-nums text-[#f4f7f5] backdrop-blur-sm">
+            {{(course.position() / 1000).toFixed(2)}} / {{(route.length / 1000).toFixed(1)}} km
+          </div>
+          @if (currentElevationM() !== null) {
+            <div class="pointer-events-none absolute top-3 right-3 rounded-full bg-canvas/85 px-2.5 py-1 text-[0.6875rem] font-semibold tabular-nums text-[#f4f7f5] backdrop-blur-sm">
+              {{currentElevationM()}} m
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Color-coded RideWithGPS-style Elevation Profile with White Position Line -->
+      <div class="relative h-20 bg-canvas px-1 pt-2 pb-1">
+        <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="size-full" aria-label="Color-coded route elevation profile">
+          @if (routeElevationBands().length) {
+            @for (band of routeElevationBands(); track $index) {
+              <polygon [attr.points]="band.points" [attr.fill]="band.color" opacity="0.92"/>
+            }
+          } @else {
+            <polygon [attr.points]="'0,100 ' + route.profile + ' 300,100'" fill="#10b981" opacity="0.5"/>
+            <polyline [attr.points]="route.profile" stroke="#10b981" fill="none" stroke-width="2"/>
+          }
+        </svg>
+        <!-- Crisp white tracking line -->
+        <i class="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_#fff]"
+          [style.left.%]="routePlayheadPct()"></i>
       </div>
-      <div class="rounded-2xl bg-canvas py-4">
-        <span class="block text-[10px] font-bold tracking-wider text-muted uppercase">RPM</span>
-        <output class="block text-[clamp(28px,7vw,54px)] font-bold leading-tight tabular-nums text-[#f4f7f5]">{{ride().cadence ?? '–'}}</output>
-        @if (ride().rpmTarget) {
-          <span class="text-[11px] tabular-nums text-muted">{{ride().rpmTarget}}</span>
+
+      <!-- Compact route legend + core distance/elevation bar (no Loop, no Grade clutter) -->
+      <div class="grid grid-cols-4 divide-x divide-line/60 border-t border-line/60 bg-panel py-2.5 text-center">
+        <div>
+          <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Dist</span>
+          <strong class="text-sm font-bold tabular-nums text-[#f6f9f7]">{{(course.position() / 1000).toFixed(1)}}<span class="ml-0.5 text-[0.625rem] font-normal text-muted">km</span></strong>
+        </div>
+        <div>
+          <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Left</span>
+          <strong class="text-sm font-bold tabular-nums text-[#f6f9f7]">{{remainingKm()}}<span class="ml-0.5 text-[0.625rem] font-normal text-muted">km</span></strong>
+        </div>
+        <div>
+          <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Climb</span>
+          <strong class="text-sm font-bold tabular-nums text-[#f6f9f7]">{{Math.round(course.climbedM())}}<span class="ml-0.5 text-[0.625rem] font-normal text-muted">m</span></strong>
+        </div>
+        <div>
+          <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Elev</span>
+          <strong class="text-sm font-bold tabular-nums text-[#f6f9f7]">{{currentElevationM() ?? '–'}}<span class="ml-0.5 text-[0.625rem] font-normal text-muted">m</span></strong>
+        </div>
+      </div>
+    </section>
+  }
+
+  @let live = devices.live();
+  <!-- Dashing Minimal Cockpit: Hero Power Card with Live Line Chart -->
+  <button type="button"
+    class="cockpit-hero m3-card relative flex w-full flex-col overflow-hidden p-4 text-left sm:p-5"
+    (click)="session.cycleSmoothing()" title="Toggle power smoothing">
+    <div class="flex w-full items-start justify-between gap-3">
+      <div>
+        <span class="block text-[0.6875rem] font-bold tracking-[0.14em] text-muted uppercase">Power · {{settings.value().powerSmoothing}}s</span>
+        <div class="mt-0.5 flex items-baseline gap-1.5">
+          <output class="text-[clamp(3rem,13vw,4.5rem)] font-bold leading-none tabular-nums transition-colors"
+            [style.color]="powerColor()">{{shownWatts() ?? '–'}}</output>
+          <span class="text-sm font-semibold text-muted">W</span>
+        </div>
+      </div>
+      <div class="text-right">
+        <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">{{course.routing() ? 'Avg Power' : (course.open() || !session.ergMode() ? 'Resistance' : 'Target')}}</span>
+        @if (course.routing()) {
+          <strong class="mt-0.5 block text-xl font-bold tabular-nums text-[#f6f9f7]">{{avgPowerW() ?? '–'}} <span class="text-xs font-normal text-muted">W</span></strong>
+        } @else if (course.open() || !session.ergMode()) {
+          <strong class="mt-0.5 block text-xl font-bold tabular-nums text-accent">{{course.level()}}<span class="text-xs font-normal text-muted">%</span></strong>
+        } @else {
+          <strong class="mt-0.5 block text-xl font-bold tabular-nums text-accent">{{ride().target || '–'}} <span class="text-xs font-normal text-muted">W</span></strong>
         }
       </div>
     </div>
 
-      @let live = devices.live();
-      <div class="mt-3 flex justify-between px-1 text-xs tabular-nums text-muted">
-        <span>{{live.hr ?? '—'}} bpm</span>
-        <span>{{live.speed === undefined ? '—' : (live.speed * 3.6).toFixed(1)}} km/h</span>
-      </div>
-
+    <!-- Live power line chart up to current white position line -->
+    @let pSpark = powerSparkline();
+    <div class="relative mt-3 h-11 w-full overflow-hidden rounded-xl bg-canvas/80">
+      <svg viewBox="0 0 260 44" preserveAspectRatio="none" class="size-full" aria-label="Live power chart">
+        @for (seg of pSpark.segments; track $index) {
+          <polyline [attr.points]="seg" fill="none" [attr.stroke]="powerColor()" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        }
+        @if (pSpark.lastPoint; as pt) {
+          <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="3" [attr.fill]="powerColor()"/>
+        }
+      </svg>
+      @if (course.routing()) {
+        <i class="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white/85"
+          [style.left.%]="routePlayheadPct()"></i>
+      }
     </div>
-    <div>
-    @if (course.open()) {
-      <!-- MyWhoosh-style minimal route elevation sparkline + grade pill -->
-      @if (course.routing() && course.route(); as route) {
-        <div class="mt-4 rounded-2xl bg-canvas p-2.5">
-          <div class="mb-1.5 flex items-center justify-between text-xs">
-            <span class="tabular-nums text-muted">{{(course.position() / 1000).toFixed(2)}} / {{(route.length / 1000).toFixed(2)}} km</span>
-            @if (routeGradeText()) {
-              <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums"
-                [class.bg-amber-500/20]="(course.grade() ?? 0) > 1"
-                [class.text-amber-200]="(course.grade() ?? 0) > 1"
-                [class.bg-sky-500/20]="(course.grade() ?? 0) < -1"
-                [class.text-sky-300]="(course.grade() ?? 0) < -1"
-                [class.bg-control]="(course.grade() ?? 0) >= -1 && (course.grade() ?? 0) <= 1">
-                {{routeGradeText()}}
-              </span>
-            }
-          </div>
-          <div class="relative h-16 overflow-hidden rounded-lg">
-            <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="size-full">
-              <polygon [attr.points]="'0,100 ' + route.profile + ' 300,100'" fill="var(--accent)" opacity=".22"/>
-              <polyline [attr.points]="route.profile" stroke="var(--accent)" fill="none" stroke-width="2.5"/>
-            </svg>
-            <i class="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_#fff]"
-              [style.left.%]="routePlayheadPct()"></i>
-          </div>
-        </div>
-      } @else {
-        <div class="mt-4 grid grid-cols-2 gap-2">
-          <div class="flex items-center justify-between rounded-2xl bg-canvas px-2 py-2 text-xs">
-            <button type="button" class="m3-card rounded-xl bg-control px-3 py-1.5" (click)="session.adjustFreeTarget(-10)">−10</button>
-            <span class="font-bold tabular-nums text-accent">{{session.freeTargetWatts()}} W</span>
-            <button type="button" class="m3-card rounded-xl bg-control px-3 py-1.5" (click)="session.adjustFreeTarget(10)">+10</button>
-          </div>
-          <div class="flex items-center justify-between rounded-2xl bg-canvas px-2 py-2 text-xs">
-            <button type="button" class="m3-card rounded-xl bg-control px-3 py-1.5" (click)="session.adjustFreeCadence(-5)">−5</button>
-            <span class="font-bold tabular-nums">{{session.freeTargetCadence()}} rpm</span>
-            <button type="button" class="m3-card rounded-xl bg-control px-3 py-1.5" (click)="session.adjustFreeCadence(5)">+5</button>
-          </div>
-        </div>
-      }
-    } @else {
-      @if (liveGraph(); as g) {
-        <div class="mt-2 rounded-xl bg-canvas px-2 py-1">
-          <svg viewBox="0 0 300 58" preserveAspectRatio="none" class="h-10 w-full" aria-label="Live target vs actual power">
-            <polyline [attr.points]="g.targetPath" fill="none" stroke="#90a4ae" stroke-width="1.5" stroke-dasharray="4 3"/>
-            <polyline [attr.points]="g.actualPath" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
-          </svg>
-        </div>
-      }
-      <!-- Exact-alignment workout profile with Zwift-style interval accuracy fill -->
-      <div class="mt-4 rounded-2xl bg-canvas p-2">
-        <div class="relative flex h-28 items-end overflow-hidden rounded-lg">
-          @for (block of plan().blocks; track $index) {
-            <div [style.flex]="block.seconds"
-              [style.height.%]="12 + 80 * Math.max(block.target, block.endTarget ?? 0) / topPower()"
-              [class]="blockClass($index, block.effort)"
-              [class.opacity-100]="ride().i === $index"
-              [class.opacity-65]="$index < ride().i"
-              [class.opacity-35]="$index > ride().i"
-              class="box-border border-r border-canvas/70 transition-colors"></div>
-          }
-          <i class="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_#fff]"
-            [style.left.%]="playheadPct()"></i>
-        </div>
-      </div>
+  </button>
 
-      <!-- Intensity ±5% + TrainerDay quick controls (+30s / Skip hidden during Ramp FTP tests!) -->
+  <!-- Modern Live-Sparkline Metric Cards (Cadence, HR, Speed, Avg/Target) -->
+  <div class="grid grid-cols-2 gap-2.5">
+    <!-- Cadence card with optimal-color live line chart -->
+    <div class="cockpit-card overflow-hidden p-3.5">
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[0.6875rem] font-bold tracking-wider text-muted uppercase">Cadence</span>
+        <span class="text-[0.625rem] font-bold" [style.color]="cadenceColor()">{{cadenceStatus()}}</span>
+      </div>
+      <div class="mt-1 flex items-baseline gap-1">
+        <output class="text-[clamp(1.625rem,5.5vw,2.125rem)] font-bold leading-none tabular-nums text-[#f6f9f7]">{{ride().cadence ?? '–'}}</output>
+        <span class="text-xs font-semibold text-muted">rpm</span>
+      </div>
+      @let cSpark = cadenceSparkline();
+      <div class="relative mt-2.5 h-9 w-full overflow-hidden rounded-lg bg-canvas/80">
+        <svg viewBox="0 0 160 36" preserveAspectRatio="none" class="size-full" aria-label="Live cadence chart">
+          @for (seg of cSpark.segments; track $index) {
+            <polyline [attr.points]="seg" fill="none" [attr.stroke]="cadenceColor()" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          }
+          @if (cSpark.lastPoint; as pt) {
+            <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="2.5" [attr.fill]="cadenceColor()"/>
+          }
+        </svg>
+        @if (course.routing()) {
+          <i class="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-white/80" [style.left.%]="routePlayheadPct()"></i>
+        }
+      </div>
+    </div>
+
+    <!-- Heart Rate card with zone-color live line chart -->
+    <div class="cockpit-card overflow-hidden p-3.5">
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[0.6875rem] font-bold tracking-wider text-muted uppercase">Heart Rate</span>
+        <span class="text-[0.625rem] font-bold" [style.color]="hrColor()">{{hrStatus()}}</span>
+      </div>
+      <div class="mt-1 flex items-baseline gap-1">
+        <output class="text-[clamp(1.625rem,5.5vw,2.125rem)] font-bold leading-none tabular-nums" [style.color]="live.hr !== undefined ? hrColor() : '#f6f9f7'">{{live.hr ?? '–'}}</output>
+        <span class="text-xs font-semibold text-muted">bpm</span>
+      </div>
+      @let hSpark = hrSparkline();
+      <div class="relative mt-2.5 h-9 w-full overflow-hidden rounded-lg bg-canvas/80">
+        <svg viewBox="0 0 160 36" preserveAspectRatio="none" class="size-full" aria-label="Live heart rate chart">
+          @for (seg of hSpark.segments; track $index) {
+            <polyline [attr.points]="seg" fill="none" [attr.stroke]="hrColor()" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          }
+          @if (hSpark.lastPoint; as pt) {
+            <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="2.5" [attr.fill]="hrColor()"/>
+          }
+        </svg>
+        @if (course.routing()) {
+          <i class="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-white/80" [style.left.%]="routePlayheadPct()"></i>
+        }
+      </div>
+    </div>
+
+    <!-- Speed card with live line chart -->
+    <div class="cockpit-card col-span-2 overflow-hidden p-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-[0.6875rem] font-bold tracking-wider text-muted uppercase">Speed</span>
+          <output class="text-2xl font-bold leading-none tabular-nums text-[#f6f9f7]">{{live.speed === undefined ? '–' : (live.speed * 3.6).toFixed(1)}}</output>
+          <span class="text-xs font-semibold text-muted">km/h</span>
+        </div>
+        @if (course.routing()) {
+          <span class="rounded-full bg-canvas px-2.5 py-0.5 text-[0.6875rem] font-semibold tabular-nums text-muted">
+            Difficulty <strong class="text-accent">{{course.scale()}}%</strong>
+          </span>
+        }
+      </div>
+      @let sSpark = speedSparkline();
+      <div class="relative mt-2 h-9 w-full overflow-hidden rounded-lg bg-canvas/80">
+        <svg viewBox="0 0 160 36" preserveAspectRatio="none" class="size-full" aria-label="Live speed chart">
+          @for (seg of sSpark.segments; track $index) {
+            <polyline [attr.points]="seg" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          }
+          @if (sSpark.lastPoint; as pt) {
+            <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="2.5" fill="var(--accent)"/>
+          }
+        </svg>
+        @if (course.routing()) {
+          <i class="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-white/80" [style.left.%]="routePlayheadPct()"></i>
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- Structured Workout profile & quick controls -->
+  @if (!course.open()) {
+    <section class="cockpit-card p-3.5">
+      <div class="relative flex h-16 items-end overflow-hidden rounded-xl bg-canvas p-1.5">
+        @for (block of plan().blocks; track $index) {
+          <div [style.flex]="block.seconds"
+            [style.height.%]="12 + 80 * Math.max(block.target, block.endTarget ?? 0) / topPower()"
+            [class]="blockClass($index, block.effort)"
+            [class.opacity-100]="ride().i === $index"
+            [class.opacity-65]="$index < ride().i"
+            [class.opacity-35]="$index > ride().i"
+            class="box-border border-r border-canvas/70 transition-colors"></div>
+        }
+        <i class="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_#fff]"
+          [style.left.%]="playheadPct()"></i>
+      </div>
       <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted">
         <span>{{time(ride().t)}} / {{time(plan().duration)}}</span>
         @if (!ftpLabel() && !session.autoPaused()) {
@@ -163,41 +279,55 @@
           </div>
         }
         @if (!ftpLabel()) {
-        <div class="flex items-center gap-1">
-          @if (control.active() && control.capabilities().resistance) {
-            <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs font-bold text-accent"
-              (click)="session.ergMode.set(!session.ergMode())">{{session.ergMode() ? 'ERG' : 'RES'}}</button>
-          }
-          <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs" (click)="session.adjustIntensity(-5)">−5%</button>
-          <span class="min-w-[3.5ch] text-center font-bold text-[#f4f7f5]">{{session.intensityPct()}}%</span>
-          <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs" (click)="session.adjustIntensity(5)">+5%</button>
-        </div>
+          <div class="flex items-center gap-1">
+            @if (control.active() && control.capabilities().resistance) {
+              <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs font-bold text-accent"
+                (click)="session.ergMode.set(!session.ergMode())">{{session.ergMode() ? 'ERG' : 'RES'}}</button>
+            }
+            <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs" (click)="session.adjustIntensity(-5)">−5%</button>
+            <span class="min-w-[3.5ch] text-center font-bold text-[#f4f7f5]">{{session.intensityPct()}}%</span>
+            <button type="button" class="m3-card rounded-full bg-control px-2.5 py-1 text-xs" (click)="session.adjustIntensity(5)">+5%</button>
+          </div>
         }
       </div>
-
       @if (settings.value().cues && ride().cue) {
-        <aside class="mt-3 rounded-2xl bg-canvas px-4 py-2.5 text-center text-xs font-semibold text-accent" aria-live="polite">
+        <aside class="mt-2.5 rounded-xl bg-canvas px-3 py-2 text-center text-xs font-semibold text-accent" aria-live="polite">
           {{ride().cue}}
         </aside>
       }
-    }
-    </div>
-  </section>
+    </section>
+  }
 
-  @if (course.open() && !course.routing()) {
-    <div class="my-2 rounded-2xl bg-panel p-3 text-sm">
+  <!-- Hill Difficulty Selector (Route Ride only, compact pill bar) -->
+  @if (course.routing() && course.route()) {
+    <div class="grid grid-cols-4 gap-1.5">
+      @for (pct of [25, 50, 75, 100]; track pct) {
+        <button type="button" class="m3-card rounded-full border py-1.5 text-xs font-bold tabular-nums"
+          [class.border-accent]="course.scale() === pct"
+          [class.bg-accent]="course.scale() === pct"
+          [class.text-black]="course.scale() === pct"
+          [class.border-line]="course.scale() !== pct"
+          [class.bg-panel]="course.scale() !== pct"
+          (click)="course.scale.set(pct)">{{pct}}%</button>
+      }
+    </div>
+  }
+
+  <!-- Manual Resistance Controls (Free Ride or Resistance mode in Workouts) -->
+  @if (!course.routing() && (course.open() || !session.ergMode())) {
+    <div class="cockpit-card p-3.5 text-sm">
       <div class="flex items-center justify-between gap-2">
         <span>Resistance · <strong class="tabular-nums text-accent">{{course.level()}}%</strong></span>
         <span class="text-xs text-muted">{{control.active() ? (control.applied() || 'Sent') : 'Manual cue'}}</span>
       </div>
       <input #level type="range" min="0" max="100" step="1" class="mt-2 w-full accent-accent"
-        [value]="course.level()" (input)="course.level.set(level.valueAsNumber)">
+        [value]="course.level()" (input)="session.setResistanceLevel(level.valueAsNumber)">
       <div class="mt-2 flex items-center justify-between gap-2 text-xs">
         <div class="flex gap-1.5">
           <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(-5)">−5</button>
           <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(-1)">−1</button>
         </div>
-        <button type="button" class="m3-card rounded-full border border-line bg-canvas px-3 py-1.5" (click)="course.level.set(10)">Easy spin</button>
+        <button type="button" class="m3-card rounded-full border border-line bg-canvas px-3 py-1.5" (click)="session.setResistanceLevel(10)">Easy spin</button>
         <div class="flex gap-1.5">
           <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(1)">+1</button>
           <button type="button" class="m3-card rounded-full bg-control px-3 py-1.5 font-semibold" (click)="session.adjustResistance(5)">+5</button>
@@ -205,43 +335,44 @@
       </div>
     </div>
   }
-  @if (course.routing() && course.route()) {
-    <div class="my-2 flex items-center justify-between gap-2 rounded-2xl bg-panel px-3.5 py-2 text-xs">
-      <span>Road <strong class="tabular-nums text-[#f4f7f5]">{{routeGradeText() || '0.0%'}}</strong></span>
-      <span>Trainer <strong class="tabular-nums text-accent">{{(course.appliedGrade() > 0 ? '+' : '') + course.appliedGrade().toFixed(1)}}%</strong></span>
-      <span class="text-muted">Difficulty {{course.scale()}}%</span>
-    </div>
-  }
+
   @if (session.ergRangeWarning()) {
-    <p role="status" class="my-1 rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-1.5 text-center text-[11px] text-amber-200">
+    <p role="status" class="my-0 rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-1.5 text-center text-xs text-amber-200">
       {{session.ergRangeWarning()}}
     </p>
   }
+
   @if (session.canControl()) {
-    <section class="my-2 rounded-2xl border border-line p-3 text-sm">
+    <section class="cockpit-card p-3.5 text-sm">
       @if (!session.running()) {
-        <label class="flex items-center gap-2">
+        <label class="flex items-center gap-2.5">
           <input #arm type="checkbox" [checked]="control.enabled()" [disabled]="control.busy()"
             (change)="control.enabled.set(arm.checked)">
-          Enable experimental {{course.routing() ? 'grade' : course.open() ? 'resistance' : 'ERG (' + session.effectiveErgCapW() + ' W max)'}} control on start
+          <span class="font-medium text-[#f4f7f5]">Enable {{course.routing() ? 'Simulation (slope)' : course.open() ? 'Resistance' : 'ERG (' + session.effectiveErgCapW() + ' W max)'}} trainer control on start</span>
         </label>
-        <small>A disconnected trainer may hold the last load.</small>
+        <small class="mt-1 block pl-6 font-normal tracking-normal text-muted">If disabled, your trainer may hold its previous load. If disconnected, the last load may remain.</small>
       } @else {
-        {{control.active() ? 'Trainer · ' + (control.applied() || 'Starting') : 'Guidance only · Pause to enable trainer control'}}
+        <span class="text-xs font-semibold text-muted">{{control.active() ? 'Trainer · ' + (control.applied() || 'Starting') : 'Guidance only · Pause to enable trainer control'}}</span>
       }
     </section>
   }
+
   <ride-trainer-controls />
+
   @if (!control.failure() && !session.running() && session.pausedReason()) {
-    <p role="alert" class="text-sm text-amber-200">{{session.pausedReason()}}</p>
-  }
-  @if (course.lapEnd() && !session.running()) {
-    <p role="status" class="text-center font-bold text-accent">Loop {{course.lap()}} complete</p>
+    <p role="alert" class="my-0 text-center text-sm text-amber-200">{{session.pausedReason()}}</p>
   }
 
-  <!-- Primary controls -->
-  <div class="flex gap-3">
-    <button type="button" class="m3-card flex-1 rounded-full bg-accent py-4 text-base font-bold text-black"
+  <!-- One-thumb grounded primary controls -->
+  <div class="flex gap-3 pt-1">
+    <button type="button"
+      class="m3-card flex-1 rounded-full py-4 text-base font-bold"
+      [class.border-none]="session.running() || (session.ready() && !control.busy())"
+      [class.bg-accent]="session.running() || (session.ready() && !control.busy())"
+      [class.text-black]="session.running() || (session.ready() && !control.busy())"
+      [class.border-line]="!session.running() && (!session.ready() || control.busy())"
+      [class.bg-panel]="!session.running() && (!session.ready() || control.busy())"
+      [class.text-muted]="!session.running() && (!session.ready() || control.busy())"
       [disabled]="!session.running() && (!session.ready() || control.busy())" (click)="course.lapEnd() ? session.nextLoop() : session.toggle()">
       {{course.lapEnd() ? 'Next loop' : session.running() ? 'Pause' : session.started() ? 'Resume' : 'Start'}}
     </button>

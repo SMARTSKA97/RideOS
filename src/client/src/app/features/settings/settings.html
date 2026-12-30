@@ -1,6 +1,6 @@
-<div class="flex items-center justify-between gap-3">
-  <h2 id="settings-title">Settings</h2>
-  <form method="dialog"><button autofocus class="rounded-full px-4 py-2 text-xs">Done</button></form>
+<div class="dialog-sticky-header flex items-center justify-between gap-3">
+  <h2 id="settings-title" class="my-0">Settings</h2>
+  <form method="dialog"><button autofocus class="rounded-full px-4 py-1.5 text-xs">Done</button></form>
 </div>
 
 <h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Appearance</h3>
@@ -28,8 +28,8 @@
     <input type="checkbox" role="switch" [checked]="prefs().hydrationReminders" (change)="settings.update({ hydrationReminders: !prefs().hydrationReminders })">
   </label>
   @if (prefs().hydrationReminders) {
-    <div class="item">
-      <span class="text-xs text-muted">Every</span>
+    <div class="item bg-panel/60 pl-7 text-xs">
+      <span class="text-xs text-muted">↳ Repeat every</span>
       <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel p-1">
         <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustHydrationMin(-5)">−</button>
         <span class="min-w-12 text-center text-xs font-bold tabular-nums text-sky-300">{{prefs().hydrationIntervalMin}} m</span>
@@ -41,8 +41,8 @@
     <input type="checkbox" role="switch" [checked]="prefs().nutritionReminders" (change)="settings.update({ nutritionReminders: !prefs().nutritionReminders })">
   </label>
   @if (prefs().nutritionReminders) {
-    <div class="item">
-      <span class="text-xs text-muted">Every</span>
+    <div class="item bg-panel/60 pl-7 text-xs">
+      <span class="text-xs text-muted">↳ Repeat every</span>
       <div class="flex items-center gap-1.5 rounded-full border border-line bg-panel p-1">
         <button type="button" class="grid size-7 place-items-center rounded-full border-none bg-control p-0 text-sm" (click)="adjustNutritionMin(-5)">−</button>
         <span class="min-w-12 text-center text-xs font-bold tabular-nums text-amber-300">{{prefs().nutritionIntervalMin}} m</span>
@@ -96,4 +96,4 @@
   Release notes &amp; roadmap <span class="text-accent">v{{ version() }} ›</span>
 </button>
 <p class="text-center text-[13px]" role="status">{{ settings.temporary() ? 'Session only' : 'Saved on device' }}</p>
-<button class="reset w-full border-none bg-transparent text-[14px] text-muted" [disabled]="session.locked()" (click)="settings.reset()">Restore defaults</button>
+<button class="mt-2 w-full rounded-full border border-line bg-transparent py-2.5 text-sm font-medium text-muted" [disabled]="session.locked()" (click)="settings.reset()">Restore defaults</button>

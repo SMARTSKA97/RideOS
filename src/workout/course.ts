@@ -152,3 +152,129 @@ export function ascentBetween(route: Route, fromTotal: number, toTotal: number):
   }
   return total;
 }
+
+export interface RouteMapProjection {
+  width: number;
+  height: number;
+  path: string;
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  project: (lat: number, lon: number) => { x: number; y: number };
+}
+
+/**
+ * Pure offline SVG map projection for routes containing GPS lat/lon coordinates.
+ * Applies cosine-latitude scaling so shapes match real map proportions.
+ * Returns null if the route has fewer than 2 valid GPS points.
+ */
+export function routeMapProjection(
+  route: Route,
+  width = 320,
+  height = 170,
+  padding = 18
+): RouteMapProjection | null {
+  const gps = route.points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  if (gps.length < 2) return null;
+
+  let minLat = Infinity, maxLat = -Infinity;
+  let minLon = Infinity, maxLon = -Infinity;
+  for (const p of gps) {
+    if (p.lat! < minLat) minLat = p.lat!;
+    if (p.lat! > maxLat) maxLat = p.lat!;
+    if (p.lon! < minLon) minLon = p.lon!;
+    if (p.lon! > maxLon) maxLon = p.lon!;
+  }
+
+  const midLat = ((minLat + maxLat) / 2) * (Math.PI / 180);
+  const cosLat = Math.max(0.2, Math.cos(midLat));
+  const rawW = Math.max(1e-6, (maxLon - minLon) * cosLat);
+  const rawH = Math.max(1e-6, maxLat - minLat);
+  const innerW = Math.max(1, width - padding * 2);
+  const innerH = Math.max(1, height - padding * 2);
+  const scale = Math.min(innerW / rawW, innerH / rawH);
+  const offsetX = (width - rawW * scale) / 2;
+  const offsetY = (height - rawH * scale) / 2;
+
+  const project = (lat: number, lon: number) => ({
+    x: Math.round((offsetX + (lon - minLon) * cosLat * scale) * 10) / 10,
+    y: Math.round((offsetY + (maxLat - lat) * scale) * 10) / 10
+  });
+
+  // Downsample long tracks to keep SVG crisp and fast on mobile
+  const step = Math.max(1, Math.floor(gps.length / 240));
+  const sampled = gps.filter((_, i) => i === 0 || i === gps.length - 1 || i % step === 0);
+  const path = sampled.map(p => {
+    const pt = project(p.lat!, p.lon!);
+    return `${pt.x},${pt.y}`;
+  }).join(' ');
+
+  return {
+    width,
+    height,
+    path,
+    start: project(gps[0].lat!, gps[0].lon!),
+    end: project(gps.at(-1)!.lat!, gps.at(-1)!.lon!),
+    project
+  };
+}
+
+export function routeMapPoint(
+  projection: RouteMapProjection,
+  route: Route,
+  totalMeters: number
+): { x: number; y: number } | null {
+  const pos = positionAt(route, totalMeters);
+  if (pos.lat === undefined || pos.lon === undefined) return null;
+  return projection.project(pos.lat, pos.lon);
+}
+
+export interface ElevationBand {
+  points: string;
+  color: string;
+  gradePct: number;
+}
+
+export function gradeBandColor(gradePct: number): string {
+  if (gradePct >= 9) return '#b91c1c';   // steep climb (>9%)
+  if (gradePct >= 6) return '#ea580c';   // hard climb (6–9%)
+  if (gradePct >= 3) return '#eab308';   // steady climb (3–6%)
+  if (gradePct >= 0) return '#10b981';   // flat / false flat (0–3%)
+  if (gradePct >= -3) return '#0284c7';  // gentle descent (-3–0%)
+  return '#1e3a8a';                      // steep descent (<-3%)
+}
+
+/**
+ * Generates RideWithGPS-style color-coded elevation profile polygon segments.
+ * Preserves actual elevation values; returns [] if route lacks elevation.
+ */
+export function elevationColorBands(
+  route: Route,
+  segments = 60,
+  width = 300,
+  height = 100
+): ElevationBand[] {
+  if (route.ascent === null || route.length <= 0 || route.points.length < 2) return [];
+  const count = Math.max(12, Math.min(120, Math.round(segments)));
+  const heights = Array.from({ length: count + 1 }, (_, i) =>
+    elevationAt(route.points, (route.length * i) / count)
+  );
+  const min = Math.min(...heights);
+  const span = Math.max(1, Math.max(...heights) - min);
+  const yAt = (h: number) => (height - 8 - ((h - min) / span) * (height - 18)).toFixed(1);
+  const bands: ElevationBand[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const x1 = ((width * i) / count).toFixed(1);
+    const x2 = ((width * (i + 1)) / count + 0.4).toFixed(1); // slight overlap prevents hairline gaps
+    const d1 = (route.length * i) / count;
+    const d2 = (route.length * (i + 1)) / count;
+    const dist = Math.max(1, d2 - d1);
+    const gradePct = ((heights[i + 1] - heights[i]) * 100) / dist;
+    bands.push({
+      points: `${x1},${height} ${x1},${yAt(heights[i])} ${x2},${yAt(heights[i + 1])} ${x2},${height}`,
+      color: gradeBandColor(gradePct),
+      gradePct: Math.round(gradePct * 10) / 10
+    });
+  }
+  return bands;
+}
