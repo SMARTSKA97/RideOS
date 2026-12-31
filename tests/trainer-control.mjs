@@ -268,7 +268,7 @@ test('FE-C adapter processes Page 71 pass acknowledgement and records latency', 
           transport.emit(
             BLE_UUIDS.FEC_BLE_SERVICE,
             BLE_UUIDS.FEC_BLE_NOTIFY,
-            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, 1, 0, 0, 0, 0, 0], 5, 0x4e)
+            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, 1, 0, 255, 255, bytes[10], bytes[11]], 5, 0x4e)
           );
         }, 5);
       }
@@ -504,7 +504,7 @@ test('BUG-02 regression: duplicate FE-C Page 71 sequence is rejected while rollo
           transport.emit(
             BLE_UUIDS.FEC_BLE_SERVICE,
             BLE_UUIDS.FEC_BLE_NOTIFY,
-            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, seq, 0, 0, 0, 0, 0], 5, 0x4e)
+            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, seq, 0, 255, 255, bytes[10], bytes[11]], 5, 0x4e)
           );
         }, 5);
       }
@@ -549,7 +549,7 @@ test('BUG-02b regression: older out-of-order FE-C Page 71 sequence (10 -> 11 -> 
           transport.emit(
             BLE_UUIDS.FEC_BLE_SERVICE,
             BLE_UUIDS.FEC_BLE_NOTIFY,
-            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, seq, 0, 0, 0, 0, 0], 5, 0x4e)
+            encodeFecFrame([FEC_PAGE.COMMAND_STATUS, FEC_PAGE.TARGET_POWER, seq, 0, 255, 255, bytes[10], bytes[11]], 5, 0x4e)
           );
         }, 5);
       }
@@ -770,3 +770,121 @@ for (const scenario of ['cancel','failure','disconnect','premature success','inv
     if (scenario === 'cancel' || scenario === 'premature success') assert.deepEqual(writes.at(-1).bytes,[8,1]);
   });
 }
+
+test('silent FE-C route starts neutral and limits grade drops and recoveries per write', async () => {
+  const adapter = new FecBleTrainerAdapter(createFakeTransport(), 'd900', FEC_SERVICES, {
+    options: { confirmationPolicy: 'allow-unconfirmed', acknowledgementTimeoutMs: 10 }
+  });
+  await adapter.discoverCapabilities();
+  await adapter.subscribeTelemetry(() => {});
+  await adapter.acquireControl();
+  for (const [request, expected] of [[1200,0],[1200,1],[1200,2],[-700,1],[-700,0],[-700,-1],[1200,0],[1200,1]]) {
+    const result = await adapter.setSimulationGrade(request);
+    assert.equal(result.sent, expected);
+    assert.equal(result.status, 'unconfirmed');
+  }
+});
+
+test('FE-C late capability reports update route simulation support', async () => {
+  const transport = createFakeTransport();
+  const states = [];
+  const adapter = new FecBleTrainerAdapter(transport, 'd900', FEC_SERVICES, {
+    onCapabilitiesChanged: caps => states.push(caps.gradientSimulation)
+  });
+  await adapter.discoverCapabilities();
+  await adapter.subscribeTelemetry(() => {});
+  for (const flags of [3,7]) {
+    transport.emit(BLE_UUIDS.FEC_BLE_SERVICE, BLE_UUIDS.FEC_BLE_NOTIFY,
+      encodeFecFrame([FEC_PAGE.FE_CAPABILITIES,0,0,0,0,255,255,flags],5,0x4e));
+  }
+  assert.deepEqual(states,[false,true]);
+});
+
+test('FE-C polls for a matching grade without repeating the load or counting a stale pass', async () => {
+  let last, polls = 0, loads = 0;
+  const records = [];
+  const transport = createFakeTransport({
+    onWrite: (_s, _c, _v, _t, bytes) => {
+      if (bytes[4] === FEC_PAGE.TRACK_RESISTANCE) {
+        loads++;
+        last = bytes;
+      }
+      if (bytes[4] !== FEC_PAGE.REQUEST_DATA_PAGE || bytes[10] !== FEC_PAGE.COMMAND_STATUS) return;
+      polls++;
+      assert.equal(bytes[9], 1);
+      const emit = (seq, low) => transport.emit(BLE_UUIDS.FEC_BLE_SERVICE, BLE_UUIDS.FEC_BLE_NOTIFY,
+        encodeFecFrame([71, 51, seq, 0, 255, low, last[10], 255], 5, 0x4e));
+      emit(polls === 1 ? 1 : 3, last[9]^1);
+      if (polls === 1) emit(2, last[9]);
+    }
+  });
+  const adapter = new FecBleTrainerAdapter(transport, 'd900', FEC_SERVICES, {
+    onCommandEvent: record => records.push({...record}),
+    options: {confirmationPolicy:'allow-unconfirmed', acknowledgementTimeoutMs:60}
+  });
+  await adapter.discoverCapabilities();
+  await adapter.subscribeTelemetry(() => {});
+  await adapter.acquireControl();
+  const first = await adapter.setSimulationGrade(800);
+  assert.equal(first.status,'accepted');
+  assert.equal(first.acknowledged,first.sent);
+  assert.equal((await adapter.setSimulationGrade(800)).status,'unconfirmed');
+  assert.equal(records.filter(r=>r.status==='accepted').length,1);
+  assert.equal(polls,2);
+  assert.equal(loads,2);
+});
+
+test('FE-C route mass is optional, read back and never treated as a load ACK', async () => {
+  const events = [], configs = [];
+  const transport = createFakeTransport({
+    onWrite: (_s,_c,_v,_t,b) => {
+      if (b[4] === 55) configs.push(Array.from(b.slice(4,12)));
+      if (b[4] === 70 && b[10] === 55) {
+        transport.emit(BLE_UUIDS.FEC_BLE_SERVICE,BLE_UUIDS.FEC_BLE_NOTIFY,
+          encodeFecFrame(configs.at(-1),5,0x4e));
+      }
+    }
+  });
+  const adapter = new FecBleTrainerAdapter(transport,'test',FEC_SERVICES,{
+    onDiagnosticsEvent: e => events.push(e)
+  });
+  await adapter.discoverCapabilities();
+  await adapter.subscribeTelemetry(()=>{});
+  await adapter.acquireControl();
+  await adapter.acquireControl({riderKg:NaN,bikeKg:8});
+  assert.equal(configs.length,0);
+  await adapter.acquireControl({riderKg:72,bikeKg:9});
+  assert.deepEqual(configs,[[55,32,28,255,79,11,255,0]]);
+  assert.ok(events.includes('FE-C mass readback matched'));
+  assert.equal(adapter.commandHistory.length,0);
+  assert.ok(!events.some(e=>e.includes('FE-C RX') && e.includes('· 37 ')));
+});
+
+test('silent FE-C grade readback is rate limited and separate from acceptance', async () => {
+  let clock=0, requests=0;
+  const events=[];
+  const transport=createFakeTransport({
+    onWrite: (_s,_c,_v,_t,b) => {
+      if(b[4]===70 && b[10]===51) {
+        requests++;
+        transport.emit(BLE_UUIDS.FEC_BLE_SERVICE,BLE_UUIDS.FEC_BLE_NOTIFY,
+          encodeFecFrame([51,255,255,255,255,132,78,255],5,0x4e));
+      }
+    }
+  });
+  const adapter=new FecBleTrainerAdapter(transport,'test',FEC_SERVICES,{
+    now:()=>clock, onDiagnosticsEvent:e=>events.push(e),
+    options:{acknowledgementTimeoutMs:10}
+  });
+  await adapter.discoverCapabilities();
+  await adapter.subscribeTelemetry(()=>{});
+  await adapter.acquireControl();
+  for (clock of [0,1000,10000]) {
+    const result=await adapter.setSimulationGrade(800);
+    assert.equal(result.status,'unconfirmed');
+    assert.equal(result.acknowledged,undefined);
+  }
+  assert.equal(requests,2);
+  assert.ok(events.includes('FE-C reported grade 1.00%'));
+  assert.ok(events.some(e=>e.includes('33 ff ff ff ff 84 4e ff')));
+});

@@ -36,30 +36,34 @@
   } @else {
     <div class="mb-4 flex items-end justify-between gap-3">
       <div>
-        <small class="text-accent">ACTIVITY LOG</small>
         <h1 class="text-3xl tracking-tight">History</h1>
       </div>
+      @if (store.history().length) {
       <div class="flex gap-1 rounded-full border border-line bg-panel p-0.5 text-xs">
-        <button type="button" class="rounded-full border-none px-3 py-1"
+        <button type="button" class="rounded-full border-none px-3 py-2"
           [class.bg-accent]="rangeDays() === 7" [class.text-black]="rangeDays() === 7"
           [class.bg-transparent]="rangeDays() !== 7" (click)="rangeDays.set(7)">7d</button>
-        <button type="button" class="rounded-full border-none px-3 py-1"
+        <button type="button" class="rounded-full border-none px-3 py-2"
           [class.bg-accent]="rangeDays() === 30" [class.text-black]="rangeDays() === 30"
           [class.bg-transparent]="rangeDays() !== 30" (click)="rangeDays.set(30)">30d</button>
       </div>
+      }
     </div>
 
     <!-- Phase 4: Responsive Summary tiles, Personal Records & 28-day heatmap -->
     @if (store.history().length) {
       @let sum = summaryStats();
       <section class="cockpit-card mb-4 p-4">
-        <div class="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
-          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums text-accent">{{sum.rides}}</strong><span class="text-[0.625rem] text-muted">RIDES</span></div>
-          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{formatDuration(sum.seconds)}}</strong><span class="text-[0.625rem] text-muted">TIME</span></div>
-          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{sum.workKj}}</strong><span class="text-[0.625rem] text-muted">kJ</span></div>
-          <div class="rounded-2xl bg-canvas py-2.5"><strong class="block text-sm tabular-nums">{{sum.distanceKm}}</strong><span class="text-[0.625rem] text-muted">KM</span></div>
-          <div class="col-span-2 rounded-2xl bg-canvas py-2.5 sm:col-span-1"><strong class="block text-sm tabular-nums">{{sum.elevationM}} m</strong><span class="text-[0.625rem] text-muted">ELEV</span></div>
+        <div class="history-totals">
+          <span><strong>{{sum.rides}}</strong>Rides</span>
+          <span><strong>{{formatDuration(sum.seconds)}}</strong>Time</span>
+          <span><strong>{{sum.distanceKm}} km</strong>Distance</span>
         </div>
+      </section>
+      <details class="mb-4 rounded-2xl border border-line bg-panel">
+        <summary class="p-4 text-sm font-semibold">Training trends and records</summary>
+        <section class="border-0 bg-transparent px-4 pb-3">
+          <p class="mt-0 text-xs">{{sum.workKj}} kJ of work · {{sum.elevationM}} m climbed</p>
         <div class="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
           @for (pr of prs(); track pr.seconds) {
             <div class="rounded-xl bg-canvas py-1.5">
@@ -104,14 +108,16 @@
           </svg>
         }
       </section>
+      </details>
     }
 
     @if (store.history().length) {
+      <h2 class="mb-3 text-lg">All rides</h2>
       <div class="space-y-2.5">
         @for (ride of store.history(); track ride.id) {
           @let s = summary(ride);
           <button type="button"
-            class="flex w-full items-center justify-between gap-3 rounded-3xl border border-line bg-panel p-4 text-left"
+            class="flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-panel p-4 text-left"
             (click)="nav.openRideDetail(ride)">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">

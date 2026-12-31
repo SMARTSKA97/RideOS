@@ -7,7 +7,7 @@ import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
 import { importWorkout } from '../workouts/import';
 import { parseRoute } from '../workouts/route';
-import { course, reverseRoute, separation, trimRoute, type Point, type Route } from '@workout/course';
+import { course, ridingProfile, reverseRoute, separation, trimRoute, type Point, type Route } from '@workout/course';
 import { blocksFromFitSteps, type FitWorkoutStep } from '@workout/fit-workout';
 import { workoutDifficulty, workoutMetrics } from '@workout/metrics';
 import { defaults, schedule, type Block, type Workout } from '@workout/ride';
@@ -26,7 +26,7 @@ export class CreatePage {
   readonly nav = inject(Navigation);
   readonly session = inject(RideSession);
 
-  readonly mode = signal<'build' | 'import-workout' | 'import-route' | 'import-ride'>('build');
+  readonly mode = signal<'build' | 'import-workout' | 'import-route' | 'import-ride'>(this.nav.routeImport() ? 'import-route' : 'build');
   readonly name = signal('My workout');
   readonly blocks = signal<Block[]>([
     { name: 'Warm up', seconds: 300, effort: false, target: 100, endTarget: 150, rpm: 85 },
@@ -37,6 +37,10 @@ export class CreatePage {
   readonly importedWorkout = signal<Workout | null>(null);
   readonly importedName = signal('');
   readonly routeDraft = signal<Route | null>(null);
+  readonly routePreview = computed(() => {
+    const draft = this.routeDraft();
+    return draft && ridingProfile(draft);
+  });
   readonly routeOriginal = signal<Route | null>(null);
   readonly trimStartPct = signal(0);
   readonly trimEndPct = signal(100);
@@ -199,12 +203,19 @@ export class CreatePage {
     this.status.set('Route saved');
   }
 
+  readonly guidanceOnly = signal(false);
+
+  simulateRoute(route: Route) {
+    return !this.guidanceOnly() && this.session.canStartSimulation(route.ascent);
+  }
+
   startRouteRide(route?: Route, title?: string) {
     const r = route ?? this.routeDraft();
     if (!r) return;
     this.session.reset();
     this.session.course.style.set('Route');
-    this.session.course.route.set(r);
+    this.session.course.route.set(ridingProfile(r));
+    this.session.control.enabled.set(this.simulateRoute(r));
     this.session.workoutTitle.set(title || this.routeName() || 'Route ride');
     this.nav.go('ride');
     void this.session.toggle();

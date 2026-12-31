@@ -677,3 +677,133 @@ test('0.27.0 Strava-compatible GPS & altitude export round-trips in TCX and FIT'
   assert.throws(() => tcx({ ...ride, mode: 'Simulator' }), /Simulated/);
   assert.throws(() => fit({ ...ride, mode: 'Simulator' }), /Simulated/);
 });
+
+import { ridingProfile } from '../src/workout/course.ts';
+import { RouteDistance, routeStopped } from '../src/workout/distance.ts';
+
+test('noisy climb keeps its direction and endpoints', () => {
+  const raw = course(Array.from({length:101},(_,i)=>({distance:i*10,elevation:i*.5+10*Math.sin(i/2)})));
+  const filtered = ridingProfile(raw);
+  assert.ok(gradeAt(raw,60)<0);
+  for(let d=200; d<=800; d+=10) assert.ok(gradeAt(filtered,d)>3);
+  assert.equal(filtered.length,raw.length);
+  assert.ok(Math.abs(filtered.points.at(-1).elevation-raw.points.at(-1).elevation)<1e-8);
+});
+
+test('route coasts on measured zero and breaks integration across silence or source changes', () => {
+  const d = new RouteDistance();
+  d.step(0,5,'a',-5,80,100);
+  assert.ok(d.step(500,0,'a',-5,0,0)>2.5);
+  assert.equal(routeStopped(d.speed,0,0),false);
+  assert.equal(routeStopped(0,0,0),true);
+  assert.equal(routeStopped(undefined,0,0),false);
+  assert.equal(routeStopped(0,0,50),false);
+  assert.equal(d.step(2600,0,'a',-5,0,0),0);
+  assert.equal(d.step(2700,5,'b',-5,0,0),0);
+  assert.equal(d.step(2800,0,'b',-5,undefined,undefined),.25);
+  d.reset();
+  assert.equal(d.step(2900,0,'b',-5,0,0),0);
+});
+
+test('clean climbs and tracks without elevation stay untouched', () => {
+  for (const r of [course([{distance:0,elevation:0},{distance:500,elevation:110}]),
+                   course([{distance:0},{distance:500}])]) assert.equal(ridingProfile(r),r);
+});
+
+import { RidePower } from '../src/workout/metrics.ts';
+
+test('full ride power matches projected seconds beyond the graph window, including zero and gaps', () => {
+  const power = new RidePower();
+  assert.equal(power.average, null);
+  power.add(10, 70);
+  power.add(999, 300);
+  power.add(1000, 0);
+  power.add(99010, 60);
+  assert.equal(power.average, 120);
+  assert.equal(power.recent(100).length, 90);
+  assert.deepEqual(power.recent(100, 3), [null, null, 60]);
+  assert.deepEqual(power.recent(3), [300, 0, null]);
+});
+import { PowerMotion } from '../src/workout/distance.ts';
+import { routeFeatures, cornerSpeed, riderLean } from '../src/workout/road-view.ts';
+
+test('road speed responds to mass, position, turns and power sampling', () => {
+  function run(grade,kg=70,area=.32,interval=1000,limit=Infinity) {
+    const bike = new PowerMotion();
+    let meters = 0;
+    for(let t=0;t<=60000;t+=interval)
+      meters += bike.step(t,'a',180,grade,kg,9,limit,area);
+    return meters;
+  }
+  assert.ok(Math.abs(run(5)-run(5,70,.32,250)) < .01);
+  assert.ok(run(7,60)>run(7,90));
+  assert.ok(run(0,70,.27)>run(0,70,.44));
+  assert.ok(run(-6)>run(-6,70,.32,500,5));
+});
+
+test('coasting needs an initial effort and measured zeros, gaps break motion', () => {
+  const bike = new PowerMotion();
+  const step = (t,w,g=-7,id='a') => bike.step(t,id,w,g,70,9);
+  step(0,0);
+  assert.equal(step(1000,0),0);
+  step(2000,180);
+  step(3000,0);
+  const rolling = bike.speed;
+  assert.ok(step(4000,0)>0 && bike.speed>rolling);
+  step(5000,0,12);
+  assert.ok(bike.speed<rolling);
+  assert.equal(step(8000,0),0);
+  assert.equal(bike.speed,0);
+  step(9000,180);
+  assert.equal(step(9500,180,0,'b'),0);
+  bike.reset();
+  assert.equal(bike.speed,undefined);
+  assert.equal(step(10000,180),0);
+});
+
+test('north to east turn, lean, braking and summit are distance based', () => {
+  const points = Array.from({length:31},(_,i)=>({distance:i*10,
+    elevation:Math.min(15,i),lat:Math.min(i,15)/11000,lon:Math.max(0,i-15)/11000}));
+  const {turns,climbs} = routeFeatures(course(points));
+  assert.equal(turns.length,1);
+  assert.equal(turns[0].at,150);
+  assert.ok(riderLean(turns[0],150,6)>0);
+  assert.equal(riderLean(turns[0],150,0),0);
+  assert.ok(cornerSpeed(turns[0],100)>cornerSpeed(turns[0],150));
+  assert.equal(climbs.length,1);
+  assert.ok(climbs[0].rise>=14);
+  assert.deepEqual(routeFeatures(course(points.map(({distance})=>({distance})))),{turns:[],climbs:[]});
+});
+
+import { descentTarget } from '../src/workout/course.ts';
+
+test('FE-C anticipates a valley while preserving the real road and the climb', () => {
+  const route=course([{distance:0,elevation:20},{distance:200,elevation:0},{distance:400,elevation:20}]);
+  assert.equal(descentTarget(route,0,10,-10),-10);
+  assert.equal(descentTarget(route,170,10,-10),-2);
+  assert.equal(descentTarget(route,190,10,-10),0);
+  assert.equal(descentTarget(route,170,0,-10),-10);
+  assert.equal(descentTarget(route,220,10,10),10);
+  assert.equal(gradeAt(route,170),-10);
+});
+
+import { archiveChunks, archiveId, backupParts, rideDirectory } from '../src/workout/archive.ts';
+
+test('archive file names never use an imported path or route title', () => {
+  assert.equal(rideDirectory('abc-123',Date.UTC(2026,11,31)), 'Historical rides/2026/2026-12-31-abc-123');
+  assert.match(archiveId('../../outside/folder'), /^_[a-f0-9]+$/);
+  assert.notEqual(archiveId('a/b'),archiveId('a.b'));
+});
+
+test('archive transfers preserve Unicode, zeros, packet order and the existing backup schema', () => {
+  const text='x'.repeat(128*1024-1)+'🚴'+'y'.repeat(350000);
+  const chunks=[...archiveChunks([text])];
+  assert.equal(chunks.map(c=>Buffer.from(c.text).toString()).join(''),text);
+  assert.ok(chunks.every(c=>c.text.length<=128*1024));
+  assert.deepEqual(chunks.map(c=>c.last),[false,false,false,true]);
+  const sections={history:[{id:'one',packets:[{elapsedMs:122,values:{watts:0}},{elapsedMs:123,values:{}}]}],
+    routes:[{name:text}],scheduled:[],templates:[]};
+  const exportedAt='2026-12-31T01:00:00.000Z';
+  const raw=[...archiveChunks(backupParts(sections,exportedAt))].map(c=>c.text).join('');
+  assert.deepEqual(JSON.parse(raw),{schema:'rideos-backup-v1',exportedAt,...sections});
+});

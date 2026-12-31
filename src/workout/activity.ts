@@ -16,6 +16,7 @@ export interface TrainerDiagnosticsSnapshot {
 export type Second = Values & {
   offset: number;
   meters?: number;
+  virtualSpeedMs?: number;
   grade?: number;
   level?: number;
   lat?: number;
@@ -30,6 +31,7 @@ export interface Activity {
   complete?: boolean;
   laps?: number;
   routeMeters?: number;
+  routeMotion?: 'power' | 'wheel';
   elevationGainM?: number;
   ftpTest?: FtpProtocol;
   trainerReport?: TrainerReportMetrics;

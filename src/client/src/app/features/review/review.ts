@@ -1,21 +1,24 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
 import { analyse, type Activity } from '@workout/activity';
 import { aerobicDrift, cadenceConsistency, compareDelta, hrRecovery, personalRecords, powerCurve, timeInZones } from '@workout/analysis';
+import { normalizedPower } from '@workout/metrics';
 import { calculateFtp } from '@workout/ftp';
 import { fit, tcx } from '@workout/formats';
 import { Settings } from '../../core/settings';
 import { RideStore } from '../../core/store';
+import { Strava } from './strava';
 import { Intervals } from './intervals';
 import { TrainerReport } from './trainer-report/trainer-report';
 import { deliver } from './files';
 
 @Component({
   selector: 'ride-review',
-  imports: [Intervals, TrainerReport],
+  imports: [Intervals, TrainerReport, Strava],
   templateUrl: './review.html',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class Review {
+  readonly Math = Math;
   private readonly settings = inject(Settings);
   private readonly store = inject(RideStore);
   readonly ride = input.required<Activity>();
@@ -35,6 +38,16 @@ export class Review {
       ...pt,
       isPr: cur.mode !== 'Simulator' && pt.watts !== null && (prevPrs[i].watts === null || pt.watts > prevPrs[i].watts!)
     }));
+  });
+  readonly load = computed(() => {
+    const rows = this.ride().rows;
+    const seconds = rows.length - this.stats().missingPower;
+    if (seconds < 30) return null;
+    const np = normalizedPower(rows.map(row => row.watts));
+    const ftp = this.settings.value().ftp;
+    if (np === null || ftp <= 0) return null;
+    const intensity = np / ftp;
+    return { np, ftp, intensity, stress: Math.round(seconds * intensity ** 2 / 36) };
   });
   readonly zones = computed(() => timeInZones(this.ride().rows, this.settings.value().ftp));
   readonly drift = computed(() => aerobicDrift(this.ride().rows));
@@ -81,12 +94,6 @@ export class Review {
   readonly message = signal('');
   readonly cardFormat = signal<'landscape' | 'story'>('landscape');
   readonly includeHr = signal(false);
-
-  ngAfterViewInit() {
-    if (this.finished()) {
-      requestAnimationFrame(() => this.canvas().nativeElement.closest('section')?.scrollIntoView({block: 'start'}));
-    }
-  }
 
   constructor() {
     effect(() => {
@@ -211,7 +218,7 @@ export class Review {
           label(title, pad + i * 240, 536, 22, accent);
           label(values[i], pad + i * 240, 607, 46);
         });
-        label('Coverage ' + (s.coverage === null ? '—' : s.coverage + '%'), pad, 652, 20, '#b6c8ce');
+        label('Power recorded · ' + (r.rows.length ? Math.round(100*(r.rows.length-s.missingPower)/r.rows.length)+'%' : '—'), pad, 652, 20, '#b6c8ce');
       }
     });
   }

@@ -2,6 +2,10 @@
 
 Reviewed 30 December 2026 against d51ae84, the v1.0.0 audit and the reported D900 ride. Versions below are proposed release boundaries. A checked-in feature, a passing synthetic test and a physical test answer different questions.
 
+## D900 route test
+
+Check weight readback and slope status in Controls. Compare target, transmitted grade and reported grade on a valley transition and a sustained low-cadence climb. Confirm the neutral restart ramp, coasting and release on hardware. Keep silent readback separate from rejection.
+
 ## Baseline and evidence
 
 - **v1.0.0** introduced the hardware-only app. Five FTP protocols, workouts, cues, route loops, ride analytics, fitness trends, FIT/TCX and share cards are existing features. Keep regression coverage across releases. The legacy browser recovery script still looks for Simulator. Replace that fixture before counting it as coverage.
@@ -36,13 +40,17 @@ The old card fell back to the trainer even when the selected metric was empty. T
 - Show actual and target watts, requested load, acknowledged load when known and measured feedback separately. Log protocol, mode changes, monotonic time, request, response, timeout and disconnect locally with redacted export. Check FE-C page 71 and FTMS indications. Treat calibration as pending until acknowledged.
 - Validate a low-load free ride, short ERG steps, grade changes, pause and stop, then disconnect and reconnect. Compare commands against device telemetry in each test. Do not claim physical release without evidence.
 
-### 1.4.0 · Recording and recovery
+### 1.5.0 · Route simulation and ride dashboard
+
+Power-based route motion, climb and turn guidance, FE-C feedback and optional Strava uploads. Physical D900 and live upload verification remain open.
+
+### 1.5.1 · Recording and recovery
 
 - Replace duplicate full snapshots with an incremental packet journal, compact session header and atomic finalization that also clears checkpoint_packets for that ride. Restore wall-clock origin, active time, sequence, pause events, blocks, intensity, distance, elevation, lap boundaries and route position. Resume paused with control off.
 - Diagnose gaps at notification, decoder, assignment, projection and export stages. Test stale data, measured zero, out-of-order packets, delayed timers, storage exhaustion and process death. Use deterministic synthetic streams in tests only. Confirm one recovered activity and no duplicate packets.
 - Require a screen-off interval ride, forced termination and recovery, an hour-long ride and then multi-hour memory and battery measurements. Defer extending the six-hour structured limit until those checks pass.
 
-### 1.5.0 · Sync fidelity and device linking
+### 1.5.2 · Sync fidelity and device linking
 
 - Page all telemetry using fromSequence. Test 1,999, 2,000 and 2,001 packets and a 90-minute multi-source recording. Remove the fixed newest-100 history ceiling through resumable paging. Store speed in m/s and timestamps in milliseconds, preserving active and elapsed clocks. Version old units explicitly before converting any existing data.
 - Restore blocks, sensor mode, events, route positions, laps and FTP context. Stage data locally until counts and ordering match. Retry interrupted downloads and advance the cursor only after durable storage. Scope cursors to server and rider. Handle deletes and conflicting edits explicitly.
@@ -65,7 +73,15 @@ The old card fell back to the trainer even when the selected metric was empty. T
 
 ## Release procedure
 
-1. Keep release.json, package.json and both root lockfile versions equal. Android derives versionName and versionCode. For 1.2.0 the code is 1002001. Never reuse a published tag or installed release code. Recheck remote tags immediately before publication.
+1. Keep release.json, package.json and both root lockfile versions equal. Android uses the release version for versionName. Gradle reserves versionCode from UTC seconds since 2025 plus 10,000,000 or the previous local code plus one, whichever is greater. Keep a shared Gradle home for concurrent builds. Independent machines need synchronized clocks and a check against the latest distributed code. Never reuse a published tag or installed release code. Recheck remote tags immediately before publication.
 2. Run npm ci, npm test, npm run build and Capacitor sync under src/client. Verify .NET Release using the pinned SDK or the repository Docker build. Test clean Android assembly and upgrade from the preceding signed build using the same signing key. Confirm the announced changes and fixes appear.
 3. Use scripts/android-release.mjs with BEFORE_SHA pointing to the prior release commit for a local version check. Keep publishing, production Flyway and signed APK upload in the existing main-branch workflow. Check workflow success and the actual APK before announcing availability. A debug APK is for testing only.
 4. Keep a private backup before upgrades. If a release fails, disable affected control or sync, preserve original recordings and ship a higher version number. Never rewrite published tags or applied migrations.
+
+### Signed Android updates
+
+Verify the Test signing lineage on a phone upgrading from the archive APK. Check the installed data, folder access and version code. Keep production signing credentials separate.
+
+### Android archive verification
+
+Test access after restart, interrupted writes, revoked folder grants and restoring the previous backup on a separate installation.

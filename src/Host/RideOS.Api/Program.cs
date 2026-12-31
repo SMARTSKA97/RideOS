@@ -25,12 +25,15 @@ else
 }
 
 builder.AddIntervals();
+builder.AddStrava();
 builder.Services.AddProblemDetails();
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
 app.UseExceptionHandler();
+if (app.Services.GetService<Microsoft.AspNetCore.Cors.Infrastructure.ICorsService>() != null) app.UseCors();
 app.MapIntervals();
+app.MapStrava();
 app.MapSync();
 app.MapHealthChecks("/api/v1/health");
 app.Run();

@@ -1,32 +1,3 @@
-<div class="mb-2 flex items-center justify-between gap-2">
-  <div class="flex gap-1">
-    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canUndo()" (click)="undo()" aria-label="Undo">↶</button>
-    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canRedo()" (click)="redo()" aria-label="Redo">↷</button>
-    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(0.75)" title="Shorten durations">×0.75</button>
-    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(1.25)" title="Extend durations">×1.25</button>
-  </div>
-  <div class="flex rounded-full bg-control p-0.5 text-xs">
-    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='W'" [class.text-black]="unit()==='W'" [class.bg-transparent]="unit()!=='W'" (click)="unit.set('W')">W</button>
-    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='%FTP'" [class.text-black]="unit()==='%FTP'" [class.bg-transparent]="unit()!=='%FTP'" (click)="unit.set('%FTP')">%FTP</button>
-  </div>
-</div>
-<div class="mb-2 flex flex-wrap gap-1">
-  @for (b of palette; track b.name) {
-    <button type="button" class="rounded-full px-3 py-1.5 text-xs" [disabled]="blocks().length >= 500" (click)="add(b)">+ {{b.name}}</button>
-  }
-</div>
-<details class="mb-3 rounded-2xl bg-canvas px-3 py-2 text-xs">
-  <summary class="cursor-pointer font-semibold text-accent">+ Repeat group</summary>
-  <div class="mt-2 grid grid-cols-3 gap-2">
-    <label>Repeats<input #reps type="number" min="1" max="20" value="4"></label>
-    <label>Work (s)<input #onS type="number" min="10" max="3600" value="60"></label>
-    <label>Rest (s)<input #offS type="number" min="10" max="3600" value="60"></label>
-    <label>Work ({{unit()}})<input #onW type="number" min="10" max="2000" [value]="unit() === '%FTP' ? 110 : 220"></label>
-    <label>Rest ({{unit()}})<input #offW type="number" min="0" max="2000" [value]="unit() === '%FTP' ? 55 : 110"></label>
-    <button type="button" class="self-end rounded-full bg-accent py-2 text-xs font-bold text-black"
-      (click)="addRepeatGroup(reps.valueAsNumber, onS.valueAsNumber, offS.valueAsNumber, onW.valueAsNumber, offW.valueAsNumber)">Add</button>
-  </div>
-</details>
 <div class="flex h-20 items-end overflow-hidden rounded-2xl bg-canvas" role="img" aria-label="Workout profile">
   @for (b of blocks(); track $index) {
     <div [style.flex]="b.seconds" class="h-full" [class.opacity-45]="$index !== index()">
@@ -37,13 +8,46 @@
     </div>
   }
 </div>
-<div cdkDropList class="mt-2 max-h-44 overflow-auto" (cdkDropListDropped)="move($event.previousIndex,$event.currentIndex)">
+
+<div class="my-3 flex flex-wrap items-center justify-between gap-2">
+  <div class="flex gap-1">
+    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canUndo()" (click)="undo()" aria-label="Undo">↶</button>
+    <button type="button" class="rounded-full px-3 py-1 text-xs" [disabled]="!canRedo()" (click)="redo()" aria-label="Redo">↷</button>
+    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(0.75)" title="Shorten durations">−25%</button>
+    <button type="button" class="rounded-full px-2.5 py-1 text-[11px]" (click)="scaleDurations(1.25)" title="Extend durations">+25%</button>
+  </div>
+  <div class="flex rounded-full bg-control p-0.5 text-xs">
+    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='W'" [class.text-black]="unit()==='W'" [class.bg-transparent]="unit()!=='W'" (click)="unit.set('W')">W</button>
+    <button type="button" class="rounded-full border-none px-3 py-1" [class.bg-accent]="unit()==='%FTP'" [class.text-black]="unit()==='%FTP'" [class.bg-transparent]="unit()!=='%FTP'" (click)="unit.set('%FTP')">%FTP</button>
+  </div>
+</div>
+<details class="mb-3 rounded-xl border border-line bg-canvas px-3">
+  <summary class="py-3 text-sm font-semibold text-accent">Add interval or repeat group</summary>
+<div class="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+  @for (b of palette; track b.name) {
+    <button type="button" class="rounded-xl px-2 py-3 text-xs" [disabled]="blocks().length >= 500" (click)="add(b)">+ {{b.name}}</button>
+  }
+</div>
+<details class="mb-3 rounded-2xl bg-canvas px-3 py-2 text-xs">
+  <summary class="cursor-pointer font-semibold text-accent">Repeat group</summary>
+  <div class="mt-2 grid grid-cols-3 gap-2">
+    <label>Repeats<input #reps type="number" min="1" max="20" value="4"></label>
+    <label>Work (s)<input #onS type="number" min="10" max="3600" value="60"></label>
+    <label>Rest (s)<input #offS type="number" min="10" max="3600" value="60"></label>
+    <label>Work ({{unit()}})<input #onW type="number" min="10" max="2000" [value]="unit() === '%FTP' ? 110 : 220"></label>
+    <label>Rest ({{unit()}})<input #offW type="number" min="0" max="2000" [value]="unit() === '%FTP' ? 55 : 110"></label>
+    <button type="button" class="self-end rounded-full bg-accent py-2 text-xs font-bold text-black"
+      (click)="addRepeatGroup(reps.valueAsNumber, onS.valueAsNumber, offS.valueAsNumber, onW.valueAsNumber, offW.valueAsNumber)">Add</button>
+  </div>
+</details>
+</details>
+<div cdkDropList class="mt-2 max-h-64 overflow-auto" (cdkDropListDropped)="move($event.previousIndex,$event.currentIndex)">
   @for (b of blocks(); track $index) {
     <div cdkDrag cdkDragPreviewContainer="parent" cdkDragLockAxis="y" class="block-row" [class.selected]="$index === index()">
       <span cdkDragHandle aria-hidden="true">⠿</span>
-      <button type="button" (click)="active.set($index)" class="flex min-w-0 flex-1 justify-between gap-2 bg-transparent text-left">
+      <button type="button" (click)="active.set($index)" class="flex min-w-0 flex-1 flex-wrap justify-between gap-1 border-0 bg-transparent px-1 text-left">
         <span class="truncate">{{$index+1}}. {{b.name}}</span>
-        <span class="shrink-0 tabular-nums">{{b.seconds}}s · {{displayPower(b.target)}}{{b.endTarget === undefined ? '' : '→'+displayPower(b.endTarget)}} {{unit()}}</span>
+        <span class="text-xs text-muted tabular-nums">{{b.seconds}}s · {{displayPower(b.target)}}{{b.endTarget === undefined ? '' : '→'+displayPower(b.endTarget)}} {{unit()}}</span>
       </button>
     </div>
   }

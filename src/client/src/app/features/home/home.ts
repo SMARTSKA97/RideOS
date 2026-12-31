@@ -1,3 +1,4 @@
+import { WorkoutPreview } from '../workouts/workout-preview';
 import { SpindownReminder } from '../devices/trainer-settings/spindown-reminder';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Settings } from '../../core/settings';
@@ -14,7 +15,7 @@ import { analyse, type Activity } from '@workout/activity';
 
 @Component({
   selector: 'ride-home',
-  imports: [SpindownReminder],
+  imports: [SpindownReminder, WorkoutPreview],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './home.html'
 })
@@ -62,7 +63,9 @@ export class HomePage {
       })
     );
     const preset = withFtpPresets(ftpTestSpecs).find(p => p.id === rec.presetId);
-    return preset ? { rec, workout: preset.build(this.ftp()) } : null;
+    if (!preset) return null;
+    const workout = preset.build(this.ftp());
+    return {rec, workout, duration: schedule(workout).duration};
   });
 
   readonly suggestions = computed(() => {
@@ -71,7 +74,7 @@ export class HomePage {
     const picks = ['ftp-ramp', 'ss-3x10', 'endurance-45', 'vo2-4x4']
       .map(id => all.find(p => p.id === id))
       .filter((p): p is WorkoutPreset => !!p);
-    return picks.map(preset => {
+    return picks.filter(preset => preset.id !== this.adaptivePick()?.rec.presetId).slice(0,3).map(preset => {
       const workout = preset.build(ftp);
       const plan = schedule(workout);
       const metrics = workoutMetrics(plan.blocks, ftp);

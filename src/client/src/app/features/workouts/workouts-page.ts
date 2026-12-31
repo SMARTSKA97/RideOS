@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { WorkoutPreview } from './workout-preview';
 import { Settings } from '../../core/settings';
 import { localDateKey, RideStore, type ScheduledWorkout } from '../../core/store';
 import { Navigation } from '../../core/navigation';
@@ -18,6 +19,7 @@ interface SelectedDetail {
 
 @Component({
   selector: 'ride-workouts-page',
+  imports: [WorkoutPreview],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workouts-page.html'
 })
@@ -28,7 +30,13 @@ export class WorkoutsPage {
   readonly session = inject(RideSession);
 
   readonly categories = workoutCategories;
-  readonly activeCategory = signal<WorkoutCategoryId | 'saved'>('ftp');
+  readonly activeCategory = signal<WorkoutCategoryId | 'saved' | 'all'>('all');
+  readonly calendar = signal(false);
+  readonly search = signal('');
+  chooseCategory(id: string) {
+    const category = this.categories.find(c => c.id === id);
+    this.activeCategory.set(category?.id ?? (id === 'saved' ? 'saved' : 'all'));
+  }
   readonly selected = signal<SelectedDetail | null>(null);
   readonly scheduleDate = signal(localDateKey());
   readonly statusMessage = signal('');
@@ -113,15 +121,16 @@ export class WorkoutsPage {
   readonly categoryWorkouts = computed(() => {
     const cat = this.activeCategory();
     const ftp = this.ftp();
+    const query = this.search().trim().toLowerCase();
     if (cat === 'saved') {
-      return this.store.templates().map(t => {
+      return this.store.templates().filter(t => t.name.toLowerCase().includes(query)).map(t => {
         const plan = schedule(t.workout);
         const metrics = workoutMetrics(plan.blocks, ftp);
         return { id: t.name, title: t.name, category: 'Saved', workout: t.workout, metrics };
       });
     }
     return withFtpPresets(ftpTestSpecs)
-      .filter(p => p.category === cat)
+      .filter(p => (cat === 'all' || p.category === cat) && p.name.toLowerCase().includes(query))
       .map(p => {
         const workout = p.build(ftp);
         const plan = schedule(workout);
@@ -142,6 +151,7 @@ export class WorkoutsPage {
   openDetail(item: SelectedDetail) {
     this.statusMessage.set('');
     this.selected.set(item);
+    window.scrollTo({top: 0, behavior: 'instant'});
   }
 
   startSelected() {

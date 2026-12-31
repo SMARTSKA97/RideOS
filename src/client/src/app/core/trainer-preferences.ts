@@ -42,6 +42,8 @@ export class TrainerPreferences {
     const existing = this.profiles[key];
     const next = sanitizeTrainerPreferences({
       ...(existing ?? DEFAULT_TRAINER_PREFERENCES),
+      hillDifficultyPct: existing?.hillDifficultyPct ?? this.profiles['default']?.hillDifficultyPct ??
+        DEFAULT_TRAINER_PREFERENCES.hillDifficultyPct,
       trainerId: id,
       trainerName: name,
       autoControlOptIn: false

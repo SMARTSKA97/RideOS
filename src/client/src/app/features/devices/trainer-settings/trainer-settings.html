@@ -40,22 +40,7 @@
       </label>
     </div>
 
-    <div class="rounded-2xl bg-canvas p-3">
-      <div class="mb-2 flex items-center justify-between">
-        <span class="text-[0.625rem] font-bold tracking-wider text-muted uppercase">Hill difficulty</span>
-        <span class="font-bold tabular-nums text-accent">{{p.hillDifficultyPct}}%</span>
-      </div>
-      <div class="grid grid-cols-4 gap-1.5">
-        @for (pct of hills; track pct) {
-          <button type="button" class="rounded-full border border-line py-1.5 text-[0.6875rem] font-bold"
-            [class.bg-accent]="p.hillDifficultyPct === pct"
-            [class.text-black]="p.hillDifficultyPct === pct"
-            [class.bg-panel]="p.hillDifficultyPct !== pct"
-            (click)="prefs.update({ hillDifficultyPct: pct })">{{pct}}%</button>
-        }
-      </div>
-    </div>
-
+    <p class="text-sm text-muted">Adjust gradient toughness in Settings.</p>
     <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       <label class="block rounded-2xl bg-canvas p-3">
         <span class="block text-[0.625rem] font-bold tracking-wider text-muted uppercase">Transition speed</span>

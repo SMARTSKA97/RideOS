@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { RideSession } from './ride-session';
 import { Navigation } from '../../../core/navigation';
 import { Settings } from '../../../core/settings';
-import { getFtpTestSpec } from '@workout/ftp';
+import { cogganZones, getFtpTestSpec } from '@workout/ftp';
 import { coachingCue, powerZoneColor } from '@workout/metrics';
-import { elevationColorBands, gradeBandColor, positionAt, routeMapPoint, routeMapProjection } from '@workout/course';
+import { elevationAt, elevationColorBands, gradeBandColor, positionAt, routeMapPoint, routeMapProjection } from '@workout/course';
+import { RoadScene } from './road-scene';
 import { TrainerControls } from './trainer-controls/trainer-controls';
 
 interface SparklineData {
@@ -14,8 +15,9 @@ interface SparklineData {
 
 @Component({
   selector: 'ride-active-page',
-  imports: [TrainerControls],
+  imports: [TrainerControls, RoadScene],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styleUrl: './dashboard.css',
   templateUrl: './active-ride.html'
 })
 export class ActiveRidePage {
@@ -42,6 +44,7 @@ export class ActiveRidePage {
   /** Displayed watts using selected smoothing (1s / 3s / 10s), falling back to live watts. */
   readonly shownWatts = computed(() => {
     const smooth = this.settings.value().powerSmoothing;
+    if (this.ride().watts === null) return null;
     if (smooth === 1) return this.ride().watts;
     return this.session.displayWatts() ?? this.ride().watts;
   });
@@ -49,50 +52,38 @@ export class ActiveRidePage {
   /** Zwift-style zone color for the big power readout. */
   readonly powerColor = computed(() => powerZoneColor(this.shownWatts(), this.settings.value().ftp));
 
-  /** Optimal cadence color indicator. */
-  readonly cadenceColor = computed(() => {
-    const rpm = this.ride().cadence;
-    if (rpm === null) return '#98a8b0';
-    if (rpm >= 75 && rpm <= 95) return '#10b981';
-    if (rpm >= 65 && rpm <= 105) return '#eab308';
-    return '#fb7185';
+  readonly zone = computed(() => {
+    const w = this.shownWatts();
+    if (w === null) return null;
+    return cogganZones(this.settings.value().ftp).find(z => z.maxWatts === null || w <= z.maxWatts);
   });
 
-  readonly cadenceStatus = computed(() => {
-    const rpm = this.ride().cadence;
-    if (rpm === null) return 'No data';
-    if (rpm >= 75 && rpm <= 95) return 'Optimal';
-    if (rpm < 65) return 'Low';
-    if (rpm > 105) return 'High';
-    return 'Steady';
+  readonly avgPowerW = this.session.averagePower;
+  readonly showMap = signal(this.settings.value().calm || matchMedia('(prefers-reduced-motion: reduce)').matches);
+  readonly roadSpeed = computed(() => {
+    const data = this.devices.live();
+    if (this.session.usePowerMotion() && (data.watts === undefined || !this.session.running())) return undefined;
+    return this.course.displaySpeed(data.speed);
+  });
+  readonly wattsPerKg = computed(() => {
+    const kg = this.settings.value().riderKg;
+    const watts = this.shownWatts();
+    return kg && watts !== null ? (watts / kg).toFixed(2) : null;
+  });
+  readonly zones = computed(() => cogganZones(this.settings.value().ftp)
+    .map(z => ({...z, color: powerZoneColor((z.minWatts + (z.maxWatts ?? z.minWatts + 10)) / 2, this.settings.value().ftp)})));
+  readonly profileMarker = computed(() => {
+    const points = this.course.route()?.profile;
+    if (!points) return 0;
+    const i = Math.round(this.routePlayheadPct() * 3);
+    return Number(points.split(' ')[i].split(',')[1]);
   });
 
-  /** Heart rate zone color indicator. */
-  readonly hrColor = computed(() => {
-    const hr = this.devices.live().hr;
-    if (hr === undefined) return '#98a8b0';
-    if (hr < 125) return '#38bdf8';
-    if (hr <= 150) return '#10b981';
-    if (hr <= 170) return '#f59e0b';
-    return '#fb7185';
-  });
-
-  readonly hrStatus = computed(() => {
-    const hr = this.devices.live().hr;
-    if (hr === undefined) return 'No data';
-    if (hr < 125) return 'Easy';
-    if (hr <= 150) return 'Aerobic';
-    if (hr <= 170) return 'Tempo';
-    return 'Hard';
-  });
-
-  /** Session average power from measured samples only. */
-  readonly avgPowerW = computed(() => {
-    const vals = this.session.telemetryTrace()
-      .map(t => t.watts)
-      .filter((v): v is number => v !== null);
-    if (!vals.length) return null;
-    return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  readonly ahead = computed(() => {
+    const r = this.course.route(), start = this.course.position();
+    if (!r || r.ascent === null || start >= r.length) return null;
+    const span = Math.min(250, r.length - start);
+    return { meters: Math.round(span), grade: (100 * (elevationAt(r.points,start + span) - elevationAt(r.points,start)) / span).toFixed(1) };
   });
 
   /** Live ±5% / ±5W power & ±5 rpm cadence coaching alert. */
@@ -154,21 +145,43 @@ export class ActiveRidePage {
     return routeMapPoint(map, route, this.course.meters());
   });
 
+  readonly mapDetails = computed(() => {
+    const map = this.routeMap(), route = this.course.route(), here = this.riderMapPoint();
+    if (!map || !route || !here) return null;
+    const at = this.course.position(), bend = this.course.turn(), hill = this.course.climb();
+    const point = (d: number) => routeMapPoint(map, route, Math.min(route.length,d));
+    const path = (start: number, end: number) => {
+      const points: string[] = [];
+      const step = Math.max(4,(end-start)/400);
+      for (let d=start; d<end; d+=step) {
+        const p = point(d);
+        if (p) points.push(p.x+','+p.y);
+      }
+      const last = point(end);
+      if (last) points.push(last.x+','+last.y);
+      return points.join(' ');
+    };
+    const next = point(at+8);
+    return {
+      done: path(0,at), hill: hill ? path(hill.start,hill.end) : '',
+      turn: bend ? point(bend.at) : null,
+      heading: next ? Math.atan2(next.x-here.x,here.y-next.y)*180/Math.PI : 0
+    };
+  });
+
   readonly gradeColor = computed(() => gradeBandColor(this.course.grade() ?? 0));
 
   readonly modeBadge = computed(() => {
+    if (!this.control.active()) return 'GUIDE';
     if (this.course.routing()) return 'SIM';
     if (this.course.open() || !this.session.ergMode()) return 'RES';
     return 'ERG';
   });
 
-  /**
-   * Builds real-only line chart segments drawn up to the current position X
-   * (route progress % on routes, rolling window otherwise). Gaps stay empty.
-   */
+  /** Rolling power history leaves silent seconds empty. */
   private buildSparkline(
     values: (number | null)[],
-    progressPct: number | null,
+
     minFallback: number,
     maxFallback: number,
     width = 160,
@@ -179,7 +192,7 @@ export class ActiveRidePage {
     const lo = Math.min(minFallback, ...valid);
     const hi = Math.max(maxFallback, ...valid);
     const span = Math.max(1, hi - lo);
-    const maxX = progressPct === null ? width : Math.max(6, (width * Math.min(100, Math.max(0, progressPct))) / 100);
+    const maxX = width;
 
     const segments: string[] = [];
     let current: string[] = [];
@@ -203,42 +216,8 @@ export class ActiveRidePage {
   }
 
   readonly powerSparkline = computed(() => {
-    const trace = this.session.telemetryTrace().map(t => t.watts);
-    const pct = this.course.routing() ? this.routePlayheadPct() : null;
-    return this.buildSparkline(trace, pct, 0, Math.max(150, this.settings.value().ftp), 260, 44);
-  });
-
-  readonly cadenceSparkline = computed(() => {
-    const trace = this.session.telemetryTrace().map(t => t.cadence);
-    const pct = this.course.routing() ? this.routePlayheadPct() : null;
-    return this.buildSparkline(trace, pct, 40, 110);
-  });
-
-  readonly hrSparkline = computed(() => {
-    const trace = this.session.telemetryTrace().map(t => t.hr);
-    const pct = this.course.routing() ? this.routePlayheadPct() : null;
-    return this.buildSparkline(trace, pct, 90, 180);
-  });
-
-  readonly speedSparkline = computed(() => {
-    const trace = this.session.telemetryTrace().map(t => t.speedKmh);
-    const pct = this.course.routing() ? this.routePlayheadPct() : null;
-    return this.buildSparkline(trace, pct, 0, 40);
-  });
-
-  /** SVG polyline paths for the rolling 60-second live target-vs-actual power graph. */
-  readonly liveGraph = computed(() => {
-    const trace = this.session.liveTrace();
-    if (trace.length < 2) return null;
-    const peak = Math.max(100, ...trace.map(p => Math.max(p.target, p.actual ?? 0)));
-    const x = (i: number) => ((i * 300) / Math.max(1, trace.length - 1)).toFixed(1);
-    const y = (w: number) => (54 - (w / peak) * 48).toFixed(1);
-    const targetPath = trace.map((p, i) => `${x(i)},${y(p.target)}`).join(' ');
-    const actualPath = trace
-      .map((p, i) => (p.actual === null ? '' : `${x(i)},${y(p.actual)}`))
-      .filter(Boolean)
-      .join(' ');
-    return { targetPath, actualPath };
+    const trace = this.session.powerTrace();
+    return this.buildSparkline(trace, 0, Math.max(150, this.settings.value().ftp), 260, 44);
   });
 
   blockClass(index: number, effort: boolean): string {

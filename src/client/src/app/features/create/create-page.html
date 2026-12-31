@@ -1,7 +1,6 @@
 <main class="page-enter mx-auto w-full max-w-[60rem] space-y-4 px-4 pt-5 pb-36">
   <div>
-    <small class="block uppercase">STUDIO</small>
-    <h1 class="mt-0.5 text-3xl font-bold tracking-tight">Create</h1>
+    <h1 class="mt-0.5 text-3xl font-bold tracking-tight">Create or import</h1>
   </div>
 
   <!-- 4 clean segmented tabs: Build | Workout | Route | Ride -->
@@ -80,9 +79,15 @@
           (change)="onRouteFile(rtf.files?.[0]); rtf.value = ''">
       </label>
 
-      @if (routeDraft(); as rt) {
+      @if (session.canStartSimulation(0)) {
+        <label class="mt-3 flex items-center gap-2 text-sm">
+          <input #guide type="checkbox" [checked]="guidanceOnly()" (change)="guidanceOnly.set(guide.checked)">
+          Guidance only (leave trainer resistance alone)
+        </label>
+      }
+      @if (routePreview(); as rt) {
         <div class="mt-4">
-          <input type="text" #rnm maxlength="64" [value]="routeName()" (input)="routeName.set(rnm.value)"
+          <input aria-label="Route name" type="text" #rnm maxlength="64" [value]="routeName()" (input)="routeName.set(rnm.value)"
             class="mb-3 w-full rounded-2xl border border-line bg-control px-3 py-2 text-base font-bold text-[#f4f7f5]">
           <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="mb-3 h-24 w-full rounded-2xl bg-canvas p-1">
             <polygon [attr.points]="'0,100 ' + rt.profile + ' 300,100'" fill="var(--accent)" opacity=".25"/>
@@ -92,6 +97,8 @@
             <div class="rounded-2xl bg-canvas py-2"><strong class="block text-base tabular-nums text-accent">{{(rt.length / 1000).toFixed(2)}} km</strong><span class="text-[10px] text-muted">DIST</span></div>
             <div class="rounded-2xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{rt.ascent === null ? '—' : Math.round(rt.ascent) + ' m'}}</strong><span class="text-[10px] text-muted">ASCENT</span></div>
           </div>
+          <details class="mb-3">
+            <summary class="py-2 text-sm font-semibold text-muted">Trim route</summary>
           <div class="mb-3 grid grid-cols-2 gap-3 rounded-2xl bg-canvas p-3 text-xs">
             <label class="text-muted">Start {{trimStartPct()}}%
               <input type="range" min="0" max="90" [value]="trimStartPct()" #ts (input)="applyRouteTrim(ts.valueAsNumber, trimEndPct())" class="mt-1 block w-full accent-accent">
@@ -100,12 +107,13 @@
               <input type="range" min="10" max="100" [value]="trimEndPct()" #te (input)="applyRouteTrim(trimStartPct(), te.valueAsNumber)" class="mt-1 block w-full accent-accent">
             </label>
           </div>
+          </details>
           <div class="mb-3 flex gap-2">
             <button type="button" class="m3-card flex-1 rounded-full py-2 text-xs" (click)="reverseDraftRoute()">Reverse</button>
             <button type="button" class="m3-card flex-1 rounded-full py-2 text-xs" (click)="resetRouteTrim()">Reset</button>
             <button type="button" class="m3-card flex-1 rounded-full py-2 text-xs" (click)="saveDraftRoute()">Save</button>
           </div>
-          <button type="button" class="m3-card w-full rounded-full bg-accent py-3 text-sm font-bold text-black" (click)="startRouteRide()">Start Route</button>
+          <button type="button" class="m3-card w-full rounded-full bg-accent py-3 text-sm font-bold text-black" (click)="startRouteRide()">{{simulateRoute(rt) ? 'Start with slope control' : 'Start without control'}}</button>
         </div>
       }
 
@@ -113,14 +121,22 @@
         <div class="mt-4 space-y-2 border-t border-line pt-3">
           <small class="text-accent">SAVED ROUTES</small>
           @for (sr of store.routes(); track sr.id) {
-            <div class="flex items-center justify-between gap-2 rounded-2xl bg-canvas px-3 py-2 text-xs">
-              <div class="min-w-0">
-                <strong class="block truncate text-sm text-[#f4f7f5]">{{sr.name}}</strong>
-                <span class="text-muted">{{(sr.route.length / 1000).toFixed(1)}} km</span>
+            <div class="rounded-xl border border-line bg-canvas p-3">
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <strong class="block break-words text-sm">{{sr.name}}</strong>
+                  <span class="text-xs text-muted">{{(sr.route.length / 1000).toFixed(2)}} km</span>
+                </div>
+                @if (sr.route.ascent !== null) {
+                  <svg aria-hidden="true" viewBox="0 0 300 100" preserveAspectRatio="none" class="h-10 w-24 shrink-0">
+                    <polygon [attr.points]="'0,100 ' + sr.route.profile + ' 300,100'" fill="var(--accent)" opacity=".25"/>
+                    <polyline [attr.points]="sr.route.profile" stroke="var(--accent)" fill="none" stroke-width="3"/>
+                  </svg>
+                }
               </div>
-              <div class="flex shrink-0 gap-1.5">
-                <button type="button" class="m3-card rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-black" (click)="startRouteRide(sr.route, sr.name)">Ride</button>
-                <button type="button" class="rounded-full border border-line bg-control px-2.5 py-1.5 text-xs" (click)="store.removeRoute(sr.id)">×</button>
+              <div class="mt-3 flex gap-2">
+                <button type="button" class="flex-1 rounded-xl bg-accent px-2 py-2 text-xs font-bold text-black" (click)="startRouteRide(sr.route, sr.name)">{{simulateRoute(sr.route) ? 'Ride with slope control' : 'Ride without control'}}</button>
+                <button type="button" class="rounded-xl px-3 text-xs text-muted" [attr.aria-label]="'Remove ' + sr.name" (click)="store.removeRoute(sr.id)">Remove</button>
               </div>
             </div>
           }

@@ -81,7 +81,13 @@
       (click)="$event.stopPropagation()">
       <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-line"></div>
       <div class="mb-3 flex items-center justify-between">
-        <h2 class="my-0 text-lg font-bold">Trainer control</h2>
+        <div>
+          <h2 class="my-0 text-lg font-bold">Trainer control</h2>
+          @if (course.routing() && control.protocol() === 'fec-ble') {
+            <p class="my-1 text-xs text-muted">{{control.diagnostics.massReport() || 'Trainer mass unverified'}}</p>
+            <p class="my-1 text-xs text-muted">{{control.diagnostics.gradeReport() || 'No separate grade readback'}}</p>
+          }
+        </div>
         <button type="button" class="rounded-full border border-line bg-control px-3 py-1 text-xs" (click)="sheetOpen.set(false)">Close</button>
       </div>
       <div class="space-y-2 text-sm">
@@ -93,7 +99,7 @@
             <span class="text-xs font-bold text-accent">{{session.ergMode() ? (control.active() ? 'ERG active' : 'ERG selected') : ''}}</span>
           </button>
         }
-        @if (control.capabilities().resistance) {
+        @if (!course.routing() && control.capabilities().resistance) {
           <button type="button" class="flex w-full items-center justify-between rounded-2xl border p-3 text-left"
             [class.border-accent]="!session.ergMode() && control.active()" [class.bg-canvas]="!session.ergMode()" [class.border-line]="session.ergMode()"
             (click)="selectMode('resistance')">

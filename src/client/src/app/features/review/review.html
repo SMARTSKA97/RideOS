@@ -1,55 +1,63 @@
 <section class="page-enter mt-3 scroll-mt-4 rounded-[28px] border border-line bg-panel p-4">
   @let s = stats();
-  <div class="mb-2 flex items-center justify-between gap-2 text-xs">
-    <div class="flex gap-1 rounded-full bg-canvas p-0.5">
-      <button type="button" class="rounded-full border-none px-3 py-1"
-        [class.bg-accent]="cardFormat() === 'landscape'" [class.text-black]="cardFormat() === 'landscape'"
-        [class.bg-transparent]="cardFormat() !== 'landscape'" (click)="cardFormat.set('landscape')">16:10</button>
-      <button type="button" class="rounded-full border-none px-3 py-1"
-        [class.bg-accent]="cardFormat() === 'story'" [class.text-black]="cardFormat() === 'story'"
-        [class.bg-transparent]="cardFormat() !== 'story'" (click)="cardFormat.set('story')">Story</button>
-    </div>
-    <label class="flex items-center gap-1.5 text-muted">
-      <input type="checkbox" class="accent-accent" [checked]="includeHr()" (change)="includeHr.set(!includeHr())">
-      HR
-    </label>
-  </div>
-  <canvas #card width="1080" height="680" class="mb-4 max-h-[520px] w-full rounded-2xl object-contain" aria-label="Ride card"></canvas>
+  @if (ride().routeMotion === 'power') {
+    <p class="mt-0 mb-2 text-xs text-muted">Virtual distance from power and terrain · Raw sensors preserved</p>
+  }
+  <div class="mb-3 flex justify-between text-sm text-muted"><span>Active time <strong class="text-white">{{Math.floor(ride().rows.length/60)}}m {{ride().rows.length%60}}s</strong></span>
+  <span>Power data <strong class="text-white">{{ride().rows.length ? Math.round(100*(ride().rows.length-s.missingPower)/ride().rows.length)+'%' : '—'}}</strong></span></div>
 
   <!-- Minimal KPI tiles: values only -->
-  <div class="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums text-accent">{{s.watts ?? '—'}} W</strong><span class="text-[10px] text-muted">AVG</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.peak ?? '—'}} W</strong><span class="text-[10px] text-muted">PEAK</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.cadence ?? '—'}}</strong><span class="text-[10px] text-muted">RPM</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.work?.toFixed(0) ?? '—'}} kJ</strong><span class="text-[10px] text-muted">WORK</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.hr ?? '—'}}</strong><span class="text-[10px] text-muted">AVG HR</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.maxHr ?? '—'}}</strong><span class="text-[10px] text-muted">MAX HR</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.distance === null ? '—' : (s.distance / 1000).toFixed(2)}} km</strong><span class="text-[10px] text-muted">DIST</span></div>
-    <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.elevationGainM === null ? '—' : s.elevationGainM + ' m'}}</strong><span class="text-[10px] text-muted">ELEV</span></div>
-    @if (!openRide()) {
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{s.score === null ? '—' : s.score + '%'}}</strong><span class="text-[10px] text-muted">SCORE</span></div>
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{completion()}}%</strong><span class="text-[10px] text-muted">DONE</span></div>
-    } @else if (ride().laps !== undefined) {
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{ride().laps}}</strong><span class="text-[10px] text-muted">LOOPS</span></div>
+  <div class="grid grid-cols-3 gap-1.5 text-center sm:grid-cols-4">
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums text-accent">{{s.watts ?? '—'}} W</strong><span class="text-[10px] text-muted">AVG</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.peak ?? '—'}} W</strong><span class="text-[10px] text-muted">PEAK</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.cadence ?? '—'}}</strong><span class="text-[10px] text-muted">RPM</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.work?.toFixed(0) ?? '—'}} kJ</strong><span class="text-[10px] text-muted">WORK</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.hr ?? '—'}}</strong><span class="text-[10px] text-muted">AVG HR</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.maxHr ?? '—'}}</strong><span class="text-[10px] text-muted">MAX HR</span></div>
+    <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.distance === null ? '—' : (s.distance / 1000).toFixed(2)}} km</strong><span class="text-[10px] text-muted">DIST</span></div>
+    @if (s.elevationGainM !== null) {
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.elevationGainM}} m</strong><span class="text-[10px] text-muted">ASCENT</span></div>
     }
+    @if (!openRide()) {
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{s.score === null ? '—' : s.score + '%'}}</strong><span class="text-[10px] text-muted">SCORE</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{completion()}}%</strong><span class="text-[10px] text-muted">DONE</span></div>
+    } @else if (ride().laps !== undefined) {
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{ride().laps}}</strong><span class="text-[10px] text-muted">LOOPS</span></div>
+    }
+  </div>
+
+  @if (finished() && ride().mode !== 'Simulator' && ride().rows.length) { <ride-strava [ride]="ride()" /> }
+  <details class="mt-3 rounded-xl bg-canvas p-3 text-sm">
+    <summary class="font-semibold">Training load and trends</summary>
+    @if (load(); as effort) {
+      <p class="text-xs">Estimated from recorded power and current FTP of {{effort.ftp}} W. Gaps are excluded.</p>
+      <dl class="space-y-2 tabular-nums">
+        <div class="flex justify-between"><dt>Normalized power</dt><dd>{{effort.np}} W</dd></div>
+        <div class="flex justify-between"><dt>Intensity factor</dt><dd>{{effort.intensity.toFixed(2)}}</dd></div>
+        <div class="flex justify-between"><dt>Training stress</dt><dd>{{effort.stress}} TSS</dd></div>
+      </dl>
+    } @else { <p>At least 30 seconds of power data are needed for load estimates.</p> }
+    <div class="mt-2 grid grid-cols-3 gap-2 text-center">
     @if (drift().driftPct !== null) {
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{drift().driftPct}}%</strong><span class="text-[10px] text-muted">DRIFT</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{drift().driftPct}}%</strong><span class="text-[10px] text-muted">DRIFT</span></div>
     }
     @if (hrr() !== null) {
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{hrr()}}</strong><span class="text-[10px] text-muted">HRR 60s</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{hrr()}}</strong><span class="text-[10px] text-muted">HRR 60s</span></div>
     }
     @if (smooth() !== null) {
-      <div class="rounded-2xl bg-canvas py-3"><strong class="block text-xl tabular-nums">{{smooth()}}%</strong><span class="text-[10px] text-muted">SMOOTH</span></div>
+      <div class="rounded-xl bg-canvas py-2"><strong class="block text-base tabular-nums">{{smooth()}}%</strong><span class="text-[10px] text-muted">RPM STEADINESS</span></div>
     }
     @if (prevDeltaWatts() !== null) {
-      <div class="rounded-2xl bg-canvas py-3">
-        <strong class="block text-xl tabular-nums" [class.text-emerald-300]="prevDeltaWatts()! >= 0" [class.text-amber-300]="prevDeltaWatts()! < 0">
+      <div class="rounded-xl bg-canvas py-2">
+        <strong class="block text-base tabular-nums" [class.text-emerald-300]="prevDeltaWatts()! >= 0" [class.text-amber-300]="prevDeltaWatts()! < 0">
           {{prevDeltaWatts()! >= 0 ? '+' : ''}}{{prevDeltaWatts()}} W
         </strong>
         <span class="text-[10px] text-muted">VS LAST</span>
       </div>
     }
   </div>
+
+  </details>
 
   <!-- Best rolling power curve (values + NEW PR celebration badge) -->
   <div class="mt-3 grid grid-cols-4 gap-1.5 text-center">
@@ -116,7 +124,26 @@
     </div>
   }
 
-  <div class="mt-4 grid grid-cols-2 gap-2">
+  <details class="mt-4"><summary class="cursor-pointer py-2 text-sm font-bold">Export and share</summary>
+    <h3 class="my-3 text-sm">Share card</h3>
+  <div class="mb-2 flex items-center justify-between gap-2 text-xs">
+    <div class="flex gap-1 rounded-full bg-canvas p-0.5">
+      <button type="button" class="rounded-full border-none px-3 py-1"
+        [class.bg-accent]="cardFormat() === 'landscape'" [class.text-black]="cardFormat() === 'landscape'"
+        [class.bg-transparent]="cardFormat() !== 'landscape'" (click)="cardFormat.set('landscape')">16:10</button>
+      <button type="button" class="rounded-full border-none px-3 py-1"
+        [class.bg-accent]="cardFormat() === 'story'" [class.text-black]="cardFormat() === 'story'"
+        [class.bg-transparent]="cardFormat() !== 'story'" (click)="cardFormat.set('story')">Story</button>
+    </div>
+    <label class="flex items-center gap-1.5 text-muted">
+      <input type="checkbox" class="accent-accent" [checked]="includeHr()" (change)="includeHr.set(!includeHr())">
+      HR
+    </label>
+  </div>
+  <canvas #card width="1080" height="680" class="mb-4 max-h-[520px] w-full rounded-2xl object-contain" aria-label="Ride card"></canvas>
+
+
+  <div class="mt-2 grid grid-cols-2 gap-2">
     <button type="button" class="m3-card rounded-full" (click)="download('png')">Save PNG</button>
     <button type="button" class="m3-card rounded-full bg-accent text-black" (click)="download('png', true)">Share</button>
     @if (ride().mode !== 'Simulator') {
@@ -126,6 +153,9 @@
   </div>
   @if (ride().mode !== 'Simulator') {
     <button type="button" class="m3-card mt-2 w-full rounded-full" (click)="download('json')">JSON</button>
+  }
+  </details>
+  @if (ride().mode !== 'Simulator') {
     <ride-trainer-report [ride]="ride()" />
     @if (finished()) { <ride-intervals [ride]="ride()" /> }
   } @else {

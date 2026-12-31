@@ -11,3 +11,7 @@ obj/
 *.bundle
 flyway.user.toml
 out/
+*.p12
+*.pfx
+*.dpapi
+*.jks.b64

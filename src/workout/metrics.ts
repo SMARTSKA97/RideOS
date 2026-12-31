@@ -223,3 +223,30 @@ export function blockAccuracyStatus(hits: number, valid: number): 'hit' | 'miss'
   if (valid < 3) return 'pending';
   return hits / valid >= 0.75 ? 'hit' : 'miss';
 }
+
+/** Same last-reading-per-active-second rule as the activity export. */
+export class RidePower {
+  private readonly samples = new Map<number, number>();
+  private total = 0;
+
+  add(activeMs: number, watts: number) {
+    const second = Math.floor(activeMs / 1000);
+    if (second < 0 || !Number.isFinite(second) || !Number.isFinite(watts)) return;
+    this.total += watts - (this.samples.get(second) ?? 0);
+    this.samples.set(second, watts);
+  }
+
+  get workKj() {
+    return this.samples.size ? this.total / 1000 : null;
+  }
+
+  get average() {
+    return this.samples.size ? Math.round(this.total / this.samples.size) : null;
+  }
+
+  recent(elapsed: number, length = 90) {
+    const end = Math.floor(elapsed);
+    const start = Math.max(0, end - length);
+    return Array.from({length: end - start}, (_, i) => this.samples.get(start + i) ?? null);
+  }
+}

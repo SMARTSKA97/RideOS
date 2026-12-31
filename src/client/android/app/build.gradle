@@ -8,15 +8,35 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 def rideVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../src/app/release.json')).version
-def parts = rideVersion.tokenize('.').collect { it.toInteger() }
+def testChannel = providers.gradleProperty('rideosTest').getOrElse('false').toBoolean()
+
+// Reserve once per Gradle invocation. A shared Gradle home serializes concurrent
+// builds and protects against clock rollback. Fresh CI runners use UTC seconds.
+def reserveCode = {
+    def counter = new File(gradle.gradleUserHomeDir, 'rideos-version-code')
+    def utc = java.time.Instant.now().epochSecond - 1735689600L + 10000000L
+    new RandomAccessFile(counter, 'rw').withCloseable { f ->
+        f.channel.lock().withCloseable {
+            def previous = f.length() == 0 ? 1005001L : f.readLong()
+            def next = Math.max(utc, previous + 1L)
+            if (next > 2100000000L) throw new GradleException('Android version code limit reached')
+            f.seek(0)
+            f.writeLong(next)
+            f.getFD().sync()
+            return next as int
+        }
+    }
+}
+def buildCode = reserveCode()
+logger.lifecycle("RideOS ${rideVersion} Android build ${buildCode}")
 
 android {
     namespace = "app.rideos.indoor"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.rideos.indoor"
+        applicationId (testChannel ? 'app.rideos.indoor.test' : 'app.rideos.indoor')
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode (parts[0] * 1000000 + parts[1] * 1000 + parts[2] + 1)
+        versionCode buildCode
         versionName rideVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -24,6 +44,9 @@ android {
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    if (testChannel) {
+        sourceSets.release.res.srcDir 'src/testChannel/res'
     }
     buildTypes {
         release {

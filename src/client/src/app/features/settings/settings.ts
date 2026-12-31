@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { cogganZones } from '@workout/ftp';
+import { TrainerPreferences } from '../../core/trainer-preferences';
 import { accents, Settings } from '../../core/settings';
 import { RideSession } from '../workouts/ride/ride-session';
 
@@ -10,6 +11,8 @@ import { RideSession } from '../workouts/ride/ride-session';
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class SettingsPanel {
+  readonly trainer = inject(TrainerPreferences);
+  readonly hills = [25, 50, 75, 100] as const;
   readonly settings = inject(Settings);
   readonly session = inject(RideSession);
   readonly prefs = this.settings.value;

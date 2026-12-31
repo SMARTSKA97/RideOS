@@ -26,6 +26,13 @@ export class TrainerControls {
     if (this.control.releaseStatus()) return this.control.releaseStatus();
     const ack = this.control.lastAckStatus();
     const target = this.control.applied();
+    if (this.course.routing() && this.control.protocol() === 'fec-ble') {
+      const goal = this.course.appliedGrade().toFixed(1) + '%';
+      const sent = target ? ' · Sent ' + target : '';
+      const status = ack === 'accepted' ? ' · Accepted' : ack === 'unconfirmed' ? ' · Unconfirmed' :
+        ack === 'awaiting-confirmation' ? ' · Waiting' : '';
+      return 'Target ' + goal + sent + status;
+    }
     if (ack) return target ? `${target} · ${commandStatusLabel(ack)}` : commandStatusLabel(ack);
     return target || 'Starting';
   });

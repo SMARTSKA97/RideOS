@@ -14,6 +14,7 @@ import {
   type BleTransport,
   type TelemetryReading,
   type TrainerAdapter,
+  type RouteMass,
   type TrainerAdapterMetadata,
   type TrainerAdapterOptions
 } from '@workout/trainer-adapter';
@@ -160,6 +161,15 @@ export class TrainerControl {
 
     const adapter = selectTrainerAdapter(capacitorBleTransport, id, services, {
       options: this.adapterOptions(),
+      onCapabilitiesChanged: caps => {
+        if (this.adapter !== adapter || this.id !== id) return;
+        this.typedCapabilities.set(caps);
+        this.capabilities.set({
+          grade: caps.gradientSimulation ? caps.ranges.grade : undefined,
+          resistance: caps.resistanceControl ? caps.ranges.resistance : undefined,
+          power: caps.ergControl ? caps.ranges.power : undefined
+        });
+      },
       onControlInterrupted: reason => {
         if (this.id !== id) return;
         this.fail(reason);
@@ -259,7 +269,7 @@ export class TrainerControl {
     this.onFailure?.(message);
   }
 
-  async acquire(): Promise<boolean> {
+  async acquire(routeMass?: RouteMass): Promise<boolean> {
     if (this.calibrating()) return false;
     this.failure.set('');
     this.controlInterrupted.set(false);
@@ -273,7 +283,7 @@ export class TrainerControl {
     adapter.configure?.(this.adapterOptions());
 
     let ok = false;
-    this.pending = adapter.acquireControl()
+    this.pending = adapter.acquireControl(routeMass)
       .then(result => {
         if (generation !== this.generation) return;
         ok = result;
@@ -327,7 +337,7 @@ export class TrainerControl {
       .then(res => {
         if (generation !== this.generation) return;
         this.lastCommandStatus.set(adapter.lastCommandStatus || res.status || '');
-        if (res.status) this.lastAckStatus.set(res.status);
+        if (res.status && res.status !== 'unchanged') this.lastAckStatus.set(res.status);
         if (res.latencyMs !== undefined) this.lastLatencyMs.set(res.latencyMs);
         if (res.ok) {
           if (res.applied) this.applied.set(res.applied);

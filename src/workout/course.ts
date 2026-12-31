@@ -25,6 +25,21 @@ export function gradeAt(route: Route, distance: number) {
   return (elevationAt(route.points, end) - elevationAt(route.points, start)) * 100 / (end - start);
 }
 
+/**
+ * FE-C slope writes move at most one percentage point per second. Leave
+ * enough steps to get back to neutral before the next uphill. Never add
+ * climbing load on a descent or alter the grade used for motion or export.
+ */
+export function descentTarget(route: Route, distance: number, speed: number, grade: number) {
+  if (grade >= 0 || !Number.isFinite(speed) || speed <= 0 || route.ascent === null) return grade;
+  for (let seconds = 1; seconds <= Math.min(12, Math.ceil(-grade) + 1); seconds++) {
+    const ahead = distance + seconds * speed;
+    if (ahead >= route.length) break;
+    if ((gradeAt(route, ahead) ?? 0) >= 0) return Math.max(grade, 1 - seconds);
+  }
+  return grade;
+}
+
 export function course(input: Point[]): Route {
   const points: Point[] = [];
   let ascent = 0, missing = false;
@@ -277,4 +292,33 @@ export function elevationColorBands(
     });
   }
   return bands;
+}
+
+/** Filter repeated steep reversals in noisy altitude tracks, including saved imports. */
+export function ridingProfile(route: Route): Route {
+  if (route.ascent === null || route.length < 400) return route;
+  let steep = 0, previous = 0, reversals = 0;
+  for (let d = 0; d < route.length; d += 30) {
+    const grade = gradeAt(route, d)!;
+    if (Math.abs(grade) > 20) steep++;
+    if (Math.abs(grade) > 2) {
+      if (previous * grade < 0) reversals++;
+      previous = grade;
+    }
+  }
+  if (reversals < 4 || steep < 3 || steep * 30 < route.length * .05) return route;
+
+  // Sample by distance so dense GPS sections have no extra weight.
+  // Reflect around endpoint heights to preserve both ends and linear slopes.
+  return course(route.points.map(p => {
+    let sum = 0;
+    for (let i = -19; i <= 19; i++) {
+      const x = p.distance + i * 10;
+      const height = x < 0 ? 2 * route.points[0].elevation! - elevationAt(route.points, -x)
+        : x > route.length ? 2 * route.points.at(-1)!.elevation! - elevationAt(route.points, 2 * route.length - x)
+        : elevationAt(route.points, x);
+      sum += height * (20 - Math.abs(i));
+    }
+    return { ...p, elevation: sum / 400 };
+  }));
 }

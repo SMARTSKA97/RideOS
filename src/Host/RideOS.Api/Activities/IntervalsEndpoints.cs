@@ -28,7 +28,7 @@ internal static class IntervalsEndpoints
     internal static void MapIntervals(this WebApplication app)
     {
         if (app.Services.GetService<IntervalsOptions>() is not { } options) return;
-        app.UseCors();
+
         var group = app.MapGroup("/api/v1/intervals");
         group.MapGet("/authorize", (string challenge, string state) =>
         {

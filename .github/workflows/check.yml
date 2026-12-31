@@ -115,7 +115,7 @@ jobs:
           npm ci
           npm run android
           cd android
-          ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+          ./gradlew --no-daemon :app:test :app:assembleRelease
       - uses: actions/upload-artifact@v4
         if: steps.version.outputs.publish == 'true' && github.ref == 'refs/heads/main'
         with:

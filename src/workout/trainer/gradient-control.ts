@@ -72,7 +72,7 @@ export class GradientController {
     const minPct = limits ? limits.min / 100 : -10;
     const maxPct = limits ? limits.max / 100 : 20;
 
-    if (this.smoothedRoad === undefined) {
+    if (this.smoothedRoad === undefined || this.smoothedRoad * safeRoad <= 0) {
       this.smoothedRoad = safeRoad;
     } else {
       const a = Math.max(0.05, Math.min(1, this.config.smoothingAlpha));

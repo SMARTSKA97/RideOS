@@ -3,7 +3,21 @@
   <form method="dialog"><button autofocus class="rounded-full px-4 py-1.5 text-xs">Done</button></form>
 </div>
 
-<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Appearance</h3>
+<h3 class="mt-5 mb-2 text-xs font-bold uppercase tracking-wider text-accent">Indoor cycling</h3>
+<section class="rounded-2xl border border-line bg-control p-4">
+  <div class="flex justify-between"><strong>Gradient toughness</strong><strong class="text-accent">{{trainer.value().hillDifficultyPct}}%</strong></div>
+  <p class="my-2 text-xs text-muted">For the next route on {{trainer.value().trainerName || 'the current trainer profile'}}. A 6% climb requests {{6 * trainer.value().hillDifficultyPct / 100}}% before trainer limits.</p>
+  <div class="grid grid-cols-4 gap-2" role="group" aria-label="Gradient toughness">
+    @for (pct of hills; track pct) {
+      <button type="button" class="rounded-xl py-3 text-sm font-bold" [attr.aria-pressed]="trainer.value().hillDifficultyPct === pct"
+        [class.bg-accent]="trainer.value().hillDifficultyPct === pct" [class.text-black]="trainer.value().hillDifficultyPct === pct"
+        (click)="trainer.update({hillDifficultyPct:pct})">{{pct}}%</button>
+    }
+  </div>
+</section>
+
+<details class="mt-3 rounded-2xl border border-line bg-panel">
+  <summary class="p-4 text-sm font-semibold">Appearance</summary>
 <div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
   <div class="item">
     <span>Accent</span>
@@ -21,8 +35,9 @@
     <input type="checkbox" role="switch" [checked]="prefs().calm" (change)="settings.update({ calm: !prefs().calm })">
   </label>
 </div>
-
-<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Alerts</h3>
+</details>
+<details class="mt-3 rounded-2xl border border-line bg-panel">
+  <summary class="p-4 text-sm font-semibold">Alerts</summary>
 <div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
   <label>Hydration reminder
     <input type="checkbox" role="switch" [checked]="prefs().hydrationReminders" (change)="settings.update({ hydrationReminders: !prefs().hydrationReminders })">
@@ -57,8 +72,9 @@
     <input type="checkbox" role="switch" [checked]="prefs().cues" (change)="settings.update({ cues: !prefs().cues })">
   </label>
 </div>
-
-<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">Ride</h3>
+</details>
+<details class="mt-3 rounded-2xl border border-line bg-panel">
+  <summary class="p-4 text-sm font-semibold">Ride preferences</summary>
 <div class="divide-y divide-[#2a3437] overflow-hidden rounded-[22px] border border-line bg-control">
   <label>Auto-pause (3 s stop)
     <input type="checkbox" role="switch" [checked]="prefs().autoPause" (change)="settings.update({ autoPause: !prefs().autoPause })">
@@ -91,9 +107,12 @@
 </div>
 
 @if (session.locked()) { <p class="text-center text-[13px]">Finish or reset this ride to change speed or restore defaults.</p> }
-<h3 class="mt-5 mb-2 text-[12px] font-bold tracking-wider uppercase text-accent">About RideOS</h3>
+</details>
+<details class="mt-3 rounded-2xl border border-line bg-panel">
+  <summary class="p-4 text-sm font-semibold">About RideOS</summary>
 <button class="about flex w-full items-center justify-between gap-3 rounded-[20px] text-[15px]" (click)="updates.emit()">
   Release notes &amp; roadmap <span class="text-accent">v{{ version() }} ›</span>
 </button>
 <p class="text-center text-[13px]" role="status">{{ settings.temporary() ? 'Session only' : 'Saved on device' }}</p>
 <button class="mt-2 w-full rounded-full border border-line bg-transparent py-2.5 text-sm font-medium text-muted" [disabled]="session.locked()" (click)="settings.reset()">Restore defaults</button>
+</details>

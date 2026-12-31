@@ -13,6 +13,7 @@ import {
   decodeFecFrame,
   encodeBasicResistance,
   encodeRequestDataPage,
+  encodeUserConfiguration,
   encodeTargetPower,
   encodeTrackResistance,
   FEC_PAGE,
@@ -68,6 +69,8 @@ export interface TrainerAdapterMetadata {
   hardwareRevision?: string;
 }
 
+export interface RouteMass { riderKg: number; bikeKg: number }
+
 export interface TrainerAdapterOptions {
   confirmationPolicy?: 'strict' | 'allow-unconfirmed';
   acknowledgementTimeoutMs?: number;
@@ -86,7 +89,7 @@ export interface TrainerAdapter {
   disconnect(): Promise<void>;
   discoverCapabilities(): Promise<TrainerCapabilities>;
   subscribeTelemetry(handler: (reading: TelemetryReading) => void): Promise<void>;
-  acquireControl(): Promise<boolean>;
+  acquireControl(routeMass?: RouteMass): Promise<boolean>;
   setTargetPower(watts: number, powerCap?: number): Promise<CommandResult>;
   setResistance(percent: number): Promise<CommandResult>;
   setSimulationGrade(gradePct: number): Promise<CommandResult>;
@@ -98,6 +101,7 @@ export interface TrainerAdapter {
 }
 
 export interface AdapterCallbacks {
+  onCapabilitiesChanged?: (caps: TrainerCapabilities) => void;
   onControlInterrupted?: (reason: string) => void;
   onDiagnosticsEvent?: (event: string) => void;
   onCommandEvent?: (record: CommandRecord) => void;
@@ -107,10 +111,10 @@ export interface AdapterCallbacks {
 
 function clampSafeGradeTarget(targetPct: number, minPct: number, maxPct: number, lastPct?: number): number {
   if (!Number.isFinite(targetPct)) throw new Error('Invalid target grade');
-  const start = 0;
-  const increment = 1.0;
-  const ceiling = lastPct === undefined ? start : lastPct + increment;
-  return Math.max(minPct, Math.min(targetPct, maxPct, ceiling));
+  const previous = lastPct ?? 0;
+  // Bound drops as well as increases, even if several controller ticks were skipped.
+  const next = Math.max(previous - 1, Math.min(previous + 1, targetPct));
+  return Math.max(minPct, Math.min(maxPct, lastPct === undefined ? 0 : next));
 }
 
 export type SpinTarget = { low: number; high: number; coast: boolean };
@@ -611,9 +615,10 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
   private generation = 0;
   private telemetryHandler?: (reading: TelemetryReading) => void;
   private statusWaiter?: (status: FecCommandStatusData) => void;
-  private capsReceived?: (data: FecCapabilitiesData) => void;
   private subscribed = false;
   private currentTarget?: TrainerTarget;
+  private nextGradeReadback = 0;
+  private expectedMass?: Uint8Array;
   private readonly lastAckSeqByCmd = new Map<number, number>();
   private readonly tracker = new CommandTracker();
   private writeChain: Promise<void> = Promise.resolve();
@@ -742,11 +747,33 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
     const at = this.now();
     this.lastPacketAt = at;
-    const parsed = parseFecPage(decoded.frame.payload);
+    const payload = decoded.frame.payload;
+    const page = payload[0];
+    // Only log control feedback. Do not export user configuration bytes or identifiers.
+    if ((page === FEC_PAGE.COMMAND_STATUS && payload[1] >= 48 && payload[1] <= 51) ||
+        page === FEC_PAGE.TRACK_RESISTANCE || page === FEC_PAGE.FE_CAPABILITIES) {
+      const hex = Array.from(payload, b => b.toString(16).padStart(2,'0')).join(' ');
+      this.callbacks.onDiagnosticsEvent?.('FE-C RX ' + Math.round(at) + ' ms · ' + hex);
+    }
+    if (page === FEC_PAGE.USER_CONFIGURATION && this.expectedMass) {
+      const expected = this.expectedMass;
+      const matches = payload[1] === expected[1] && payload[2] === expected[2] &&
+        (payload[4] & 0xf0) === (expected[4] & 0xf0) && payload[5] === expected[5];
+      this.callbacks.onDiagnosticsEvent?.(matches ? 'FE-C mass readback matched' : 'FE-C mass readback differs');
+      return;
+    }
+    if (page === FEC_PAGE.TRACK_RESISTANCE) {
+      const raw = payload[5] | (payload[6] << 8);
+      if (raw <= 40000) this.callbacks.onDiagnosticsEvent?.('FE-C reported grade ' + ((raw-20000)/100).toFixed(2) + '%');
+      return;
+    }
+    const parsed = parseFecPage(payload);
 
     if (parsed.page === FEC_PAGE.COMMAND_STATUS) {
       const status = parsed as FecCommandStatusData;
-      this.lastCommandStatus = `Page 71: cmd ${status.lastCommandId} → ${status.status}`;
+      if (!this.statusWaiter && ['fail', 'rejected', 'not-supported'].includes(status.status)) {
+        this.lastCommandStatus = 'Trainer report · cmd ' + status.lastCommandId + ' · ' + status.status;
+      }
       this.statusWaiter?.(status);
       return;
     }
@@ -755,7 +782,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
       this.caps.ergControl = feCaps.supportsTargetPower && !!this.writeChar;
       this.caps.resistanceControl = feCaps.supportsBasicResistance && !!this.writeChar;
       this.caps.gradientSimulation = feCaps.supportsSimulation && !!this.writeChar;
-      this.capsReceived?.(feCaps);
+      this.callbacks.onCapabilitiesChanged?.({ ...this.caps });
       return;
     }
     if (parsed.page === FEC_PAGE.MANUFACTURER_INFO) {
@@ -792,9 +819,18 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
   }
 
+  private confirmationWindow(page?: number) {
+    const limit = this.options.acknowledgementTimeoutMs ?? 2500;
+    // Keep even the first slope request within the one-second update period.
+    if (page === FEC_PAGE.TRACK_RESISTANCE && this.options.confirmationPolicy === 'allow-unconfirmed') {
+      return Math.min(limit, 900);
+    }
+    return limit;
+  }
+
   private writeFrame(frame: Uint8Array, expectStatus = false, expectedCmd?: number): Promise<FecCommandStatusData | undefined> {
     const gen = this.generation;
-    const timeoutMs = this.options.acknowledgementTimeoutMs ?? 2500;
+    const timeoutMs = this.confirmationWindow(expectedCmd);
     return new Promise((resolve, reject) => {
       this.writeChain = this.writeChain.then(async () => {
         if (gen !== this.generation) {
@@ -803,20 +839,32 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+          let finished = false;
           let statusPromise: Promise<FecCommandStatusData | undefined> = Promise.resolve(undefined);
           if (expectStatus && expectedCmd !== undefined) {
-            statusPromise = new Promise<FecCommandStatusData | undefined>((res, rej) => {
+            statusPromise = new Promise<FecCommandStatusData | undefined>(res => {
               timer = setTimeout(() => {
-                if (this.options.confirmationPolicy === 'strict') {
-                  rej(new Error('FE-C command status timeout'));
-                } else {
-                  res(undefined);
-                }
+                finished = true;
+                res(undefined);
               }, timeoutMs);
               this.statusWaiter = s => {
+                if (finished || s.status === 'unknown') return;
                 if (gen !== this.generation) return;
                 if (s.lastCommandId !== expectedCmd || s.status === 'pending' || s.status === 'uninitialized') {
                   return;
+                }
+                // FE-C Page 71 echoes the command fields in the same payload
+                // positions. A delayed pass for the previous load is not an ACK.
+                if (s.status === 'pass') {
+                  const start = expectedCmd === FEC_PAGE.TRACK_RESISTANCE ? 5 :
+                    expectedCmd === FEC_PAGE.TARGET_POWER ? 6 : 7;
+                  const count = expectedCmd === FEC_PAGE.BASIC_RESISTANCE ? 1 : 2;
+                  for (let i = start; i < start + count; i++) {
+                    if (s.data[i-4] !== frame[4+i]) {
+                      this.callbacks.onDiagnosticsEvent?.('Ignored FE-C status for a different target');
+                      return;
+                    }
+                  }
                 }
                 // Reject duplicate and older/out-of-order Page 71 sequence numbers using 8-bit modular ordering.
                 const prevSeq = this.lastAckSeqByCmd.get(expectedCmd);
@@ -831,12 +879,25 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
                   }
                 }
                 this.lastAckSeqByCmd.set(expectedCmd, seq);
+                finished = true;
                 res(s);
               };
             });
           }
           await this.writeRaw(frame);
+          // Keep this readback inside the serialized write. Enqueuing another
+          // writeFrame here would wait on this command's own completion.
+          if (expectStatus && !finished && gen === this.generation) {
+            try {
+              await this.writeRaw(encodeRequestDataPage(FEC_PAGE.COMMAND_STATUS));
+            } catch {
+              this.callbacks.onDiagnosticsEvent?.('FE-C status request failed, listening for unsolicited status');
+            }
+          }
           const status = await statusPromise;
+          if (expectStatus && !status && this.options.confirmationPolicy === 'strict') {
+            throw new Error('FE-C command status timeout');
+          }
           if (status && (status.status === 'fail' || status.status === 'rejected' || status.status === 'not-supported')) {
             throw new Error(`Trainer rejected command (${status.status})`);
           }
@@ -872,7 +933,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
 
     const gen = this.generation;
-    const timeoutMs = this.options.acknowledgementTimeoutMs ?? 2500;
+    const timeoutMs = this.confirmationWindow(pageCode);
     const pending = this.tracker.begin({
       protocol: 'fec-ble',
       mode,
@@ -917,6 +978,13 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
         };
       }
 
+      // Page 51 readback is evidence of the setting only, never a Page 71 ACK.
+      if (pageCode === FEC_PAGE.TRACK_RESISTANCE && respondedAt >= this.nextGradeReadback) {
+        this.nextGradeReadback = respondedAt + 10000;
+        this.callbacks.onDiagnosticsEvent?.('FE-C grade readback requested');
+        void this.writeFrame(encodeRequestDataPage(FEC_PAGE.TRACK_RESISTANCE))
+          .catch(() => this.callbacks.onDiagnosticsEvent?.('FE-C grade readback unavailable'));
+      }
       // No Page 71 reply within timeout under 'allow-unconfirmed' policy
       const done = this.tracker.markUnconfirmed(respondedAt, 'No Page 71 confirmation received');
       if (done) this.callbacks.onCommandEvent?.(done);
@@ -962,7 +1030,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
   }
 
-  async acquireControl(): Promise<boolean> {
+  async acquireControl(routeMass?: RouteMass): Promise<boolean> {
     if (!this.writeChar || (!this.caps.ergControl && !this.caps.resistanceControl && !this.caps.gradientSimulation)) {
       this.lastCommandStatus = 'No writable FE-C control';
       return false;
@@ -972,6 +1040,25 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     this.currentTarget = undefined;
     this.lastAckSeqByCmd.clear();
     this.tracker.clearFailure();
+    this.nextGradeReadback = 0;
+    this.expectedMass = undefined;
+    if (routeMass && this.caps.gradientSimulation) {
+      const { riderKg, bikeKg } = routeMass;
+      if (riderKg >= 20 && riderKg <= 300 && bikeKg >= 3 && bikeKg <= 60) {
+        const generation = this.generation;
+        const frame = encodeUserConfiguration({userWeightKg: riderKg, bikeWeightKg: bikeKg});
+        this.expectedMass = frame.slice(4,12);
+        try {
+          await this.writeFrame(frame);
+          if (generation !== this.generation) return false;
+          this.callbacks.onDiagnosticsEvent?.('FE-C route mass sent · awaiting readback');
+          await this.writeFrame(encodeRequestDataPage(FEC_PAGE.USER_CONFIGURATION));
+        } catch {
+          this.callbacks.onDiagnosticsEvent?.('FE-C route mass unverified');
+        }
+        if (generation !== this.generation) return false;
+      }
+    }
     this.lastCommandStatus = 'FE-C control armed (awaiting trainer confirmation on first command)';
     return true;
   }

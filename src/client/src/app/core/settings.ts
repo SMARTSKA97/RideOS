@@ -19,6 +19,10 @@ type Preferences = {
   lastTrainerId: string;
   lastTrainerName: string;
   wheelMm: number;
+  riderKg: number | null;
+  bikeKg: number;
+  roadPhysics: boolean;
+  posture: 'upright' | 'hoods' | 'drops';
   ergPowerCapW: number;
   weeklyGoalMinutes: number;
   autoUploadIntervals: boolean;
@@ -31,7 +35,7 @@ const defaults: Preferences = {
   accent: 'Lime', black: false, calm: false, cues: true, speed: 1, ftp: 200,
   username: '', autoPause: true, rampAutoStop: true,
   powerSmoothing: 3, audioCues: true, autoSkipConnect: true,
-  lastTrainerId: '', lastTrainerName: '', wheelMm: 2105, ergPowerCapW: 300,
+  lastTrainerId: '', lastTrainerName: '', wheelMm: 2105, riderKg: null, bikeKg: 9, roadPhysics: true, posture: 'hoods', ergPowerCapW: 300,
   weeklyGoalMinutes: 150, autoUploadIntervals: false,
   hydrationReminders: true, hydrationIntervalMin: 15,
   nutritionReminders: true, nutritionIntervalMin: 30
@@ -73,6 +77,10 @@ export class Settings {
         autoSkipConnect: data?.autoSkipConnect !== false,
         lastTrainerId: typeof data?.lastTrainerId === 'string' ? data.lastTrainerId : '',
         lastTrainerName: typeof data?.lastTrainerName === 'string' ? data.lastTrainerName : '',
+        riderKg: Number.isFinite(data?.riderKg) && data.riderKg >= 20 && data.riderKg <= 300 ? data.riderKg : null,
+        bikeKg: Number.isFinite(data?.bikeKg) && data.bikeKg >= 3 && data.bikeKg <= 60 ? data.bikeKg : defaults.bikeKg,
+        posture: data?.posture === 'upright' || data?.posture === 'drops' ? data.posture : 'hoods',
+        roadPhysics: data?.roadPhysics !== false,
         wheelMm: Number.isInteger(data?.wheelMm) && data.wheelMm >= 500 && data.wheelMm <= 3000 ? data.wheelMm : defaults.wheelMm,
         ergPowerCapW: Number.isInteger(data?.ergPowerCapW) && data.ergPowerCapW >= 150 && data.ergPowerCapW <= 1200 ? data.ergPowerCapW : defaults.ergPowerCapW,
         weeklyGoalMinutes: Number.isInteger(data?.weeklyGoalMinutes) && data.weeklyGoalMinutes >= 15 && data.weeklyGoalMinutes <= 1800 ? data.weeklyGoalMinutes : defaults.weeklyGoalMinutes,

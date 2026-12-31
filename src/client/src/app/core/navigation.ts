@@ -21,7 +21,10 @@ export class Navigation {
   readonly pendingDraft = signal<{ title: string; workout: Workout } | null>(null);
   readonly activeMeta = signal<ActiveWorkoutMeta | null>(null);
 
-  go(target: AppPage) {
+  readonly routeImport = signal(false);
+
+  go(target: AppPage, routeImport = false) {
+    this.routeImport.set(target === 'create' && routeImport);
     this.page.set(target);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }

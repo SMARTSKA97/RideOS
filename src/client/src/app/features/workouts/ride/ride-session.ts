@@ -1,3 +1,5 @@
+import { cornerSpeed } from '@workout/road-view';
+import { routeStopped } from '@workout/distance';
 import { localId } from '../../../core/local-id';
 import { computed, inject, Injectable, OnDestroy, signal } from '@angular/core';
 import { Settings } from '../../../core/settings';
@@ -5,7 +7,7 @@ import { RideStore } from '../../../core/store';
 import { defaults, sample, schedule, skipRemaining, type Workout } from '@workout/ride';
 import { RideClock } from '@workout/clock';
 import { project, type Activity } from '@workout/activity';
-import { blockAccuracyStatus, isPedallingStopped, RampStopMonitor, rollingAverage } from '@workout/metrics';
+import { RidePower, blockAccuracyStatus, isPedallingStopped, RampStopMonitor, rollingAverage } from '@workout/metrics';
 import { LowCadenceProtection, type CadenceProtectionState } from '@workout/trainer/power-protection';
 import { buildTrainerReport, type TrainerReportMetrics } from '@workout/trainer/trainer-analysis';
 import { playCueBeep } from '../../../core/beep';
@@ -36,6 +38,11 @@ export class RideSession implements OnDestroy {
   private intensityChanges: { second: number; percent: number }[] = [];
   private lastCheckpoint = 0;
   private lastScoreSecond = -1;
+  readonly rideMeters = signal<number | null>(null);
+  private readonly wheelSeconds = new Map<number, number>();
+  readonly workKj = signal<number | null>(null);
+  readonly averagePower = signal<number | null>(null);
+  private power = new RidePower();
   private powerWindow: (number | null)[] = [];
   private blockStats: { hits: number; valid: number }[] = [];
   private nativeCmdHandle?: { remove(): Promise<void> };
@@ -56,13 +63,7 @@ export class RideSession implements OnDestroy {
   readonly completedActivity = signal<Activity | null>(null);
   readonly displayWatts = signal<number | null>(null);
   readonly blockStatuses = signal<('hit' | 'miss' | 'pending')[]>([]);
-  readonly liveTrace = signal<{ target: number; actual: number | null }[]>([]);
-  readonly telemetryTrace = signal<{
-    watts: number | null;
-    cadence: number | null;
-    hr: number | null;
-    speedKmh: number | null;
-  }[]>([]);
+  readonly powerTrace = signal<(number | null)[]>([]);
   readonly hydrationAlert = signal(false);
   readonly nutritionAlert = signal(false);
   readonly cadenceProtectionState = signal<CadenceProtectionState>('normal');
@@ -95,8 +96,24 @@ export class RideSession implements OnDestroy {
     const blocks = this.plan().blocks;
     return !!caps.power && blocks.every(b => b.target > 0 && (b.endTarget ?? 1) > 0);
   });
-  readonly ready = computed(() => this.devices.canRide() &&
-    (!this.course.routing() || (!!this.course.route() && (this.simulated() || this.devices.live().speed !== undefined))));
+  private readonly motionLocked = signal(false);
+  private riderKg = 0;
+  private bikeKg = 0;
+  private dragArea = .32;
+  readonly usePowerMotion = computed(() => {
+    if (!this.course.routing()) return false;
+    if (this.motionLocked()) return this.course.powerBased();
+    const prefs = this.settings.value();
+    return prefs.roadPhysics && prefs.riderKg !== null && this.course.grade() !== null &&
+      this.devices.live().watts !== undefined;
+  });
+  readonly ready = computed(() => {
+    if (!this.devices.canRide()) return false;
+    if (!this.course.routing()) return true;
+    const live = this.devices.live();
+    return !!this.course.route() && (this.simulated() ||
+      (this.usePowerMotion() ? live.watts !== undefined : live.speed !== undefined));
+  });
   readonly simulated = computed(() => false);
   readonly workout = this.config.asReadonly();
   readonly plan = computed(() => schedule({ ...this.workout(), diagnostics: false }));
@@ -132,10 +149,36 @@ export class RideSession implements OnDestroy {
     const last = rec.events.at(-1)!;
     const elapsedMs = Math.floor(at - this.origin);
     const activeMs = Math.round(last.active * 1000) + elapsedMs - last.offset;
-    if (this.course.open() && values.speed !== undefined) {
-      this.course.advance(this.course.distance.add(activeMs,values.speed,source));
+    if (this.course.routing() && this.course.powerBased()) {
+      if (values.watts !== undefined && activeMs >= 0) {
+        const c = this.course;
+        const turn = c.turn();
+        const limit = turn ? cornerSpeed(turn, c.position()) : Infinity;
+        c.advance(c.motion.step(activeMs, source, values.watts, c.grade() ?? 0,
+          this.riderKg, this.bikeKg, limit, this.dragArea));
+        c.routeSpeed.set(c.motion.speed);
+      }
+    } else if (this.course.open() && values.speed !== undefined) {
+      const c = this.course;
+      const live = this.devices.live();
+      if (c.routing()) {
+        c.advance(c.distance.step(activeMs, values.speed, source, c.grade() ?? 0,
+          values.cadence ?? live.cadence, values.watts ?? live.watts));
+        c.routeSpeed.set(c.distance.speed);
+      } else {
+        c.advance(c.distance.add(activeMs, values.speed, source));
+      }
     }
     if (this.course.open() || activeMs < this.plan().duration * 1000) {
+      if (values.speed !== undefined && activeMs >= 0 && !this.course.routing()) {
+        if (this.course.open()) this.rideMeters.set(this.course.meters());
+        else this.wheelSeconds.set(Math.floor(activeMs / 1000), values.speed);
+      }
+      if (values.watts !== undefined && activeMs >= 0) {
+        this.power.add(activeMs, values.watts);
+        this.averagePower.set(this.power.average);
+        this.workKj.set(this.power.workKj);
+      }
       rec.packets.push({sequence: rec.packets.length, elapsedMs, activeMs, source, values});
     }
   });
@@ -143,7 +186,7 @@ export class RideSession implements OnDestroy {
   private applyTrainerPreferences() {
     const prefs = this.trainerPrefs.value();
     this.course.level.set(prefs.startingResistancePct);
-    this.course.scale.set(prefs.hillDifficultyPct);
+    this.course.configureSlope(prefs.hillDifficultyPct);
     if (prefs.preferredMode === 'guidance') {
       this.control.enabled.set(false);
       this.ergMode.set(false);
@@ -211,7 +254,7 @@ export class RideSession implements OnDestroy {
   }
 
   setResistanceLevel(percent: number) {
-    if (!Number.isFinite(percent)) return;
+    if (this.course.routing() || !Number.isFinite(percent)) return;
     const clamped = Math.max(0, Math.min(100, Math.round(percent * 2) / 2));
     this.course.level.set(clamped);
     if (this.control.active() && !this.course.routing() && this.control.capabilities().resistance) {
@@ -225,6 +268,7 @@ export class RideSession implements OnDestroy {
   }
 
   setControlMode(mode: 'erg' | 'resistance' | 'guidance') {
+    if (this.course.routing() && mode !== 'guidance') return;
     if (mode === 'guidance') {
       this.control.enabled.set(false);
       this.control.stop();
@@ -332,6 +376,27 @@ export class RideSession implements OnDestroy {
     this.clock.setLimit(blocks.reduce((sum, b) => sum + b.seconds, 0));
   }
 
+  canStartSimulation(ascent: number | null) {
+    return ascent !== null && this.devices.mode() === 'Smart' && !!this.control.capabilities().grade &&
+      this.trainerPrefs.value().preferredMode !== 'guidance' && !this.control.controlInterrupted() &&
+      !this.control.reconnectedNotice() && !this.control.failure() && !this.control.calibrating();
+  }
+
+  private routeMass() {
+    if (!this.course.routing()) return undefined;
+    const { riderKg, bikeKg } = this.motionLocked() ? { riderKg: this.riderKg, bikeKg: this.bikeKg } : this.settings.value();
+    return riderKg ? { riderKg, bikeKg } : undefined;
+  }
+
+  async enableRouteControl() {
+    if (!this.course.routing() || !this.canControl() || !this.running() || !this.ready() ||
+        this.autoPaused() || this.control.busy() || this.control.active() || document.hidden) return;
+    this.course.gradientController.reset();
+    this.control.enabled.set(true);
+    if (!await this.control.acquire(this.routeMass())) return;
+    if (!this.running() || !this.ready() || document.hidden) this.control.stop();
+  }
+
   async toggle() {
     if (this.devices.control.calibrating()) return;
     if (this.running()) return this.tick(true);
@@ -343,10 +408,17 @@ export class RideSession implements OnDestroy {
     }
     if (this.done()) this.reset();
     if (this.canControl() && this.control.enabled()) {
-      if (!await this.control.acquire()) return;
+      if (!await this.control.acquire(this.routeMass())) return;
       if (!this.ready() || document.hidden) { this.control.stop(); return; }
     }
-    this.course.distance.reset();
+    this.course.resetMotion();
+    if (!this.motionLocked() && this.course.routing()) {
+      this.riderKg = this.settings.value().riderKg ?? 0;
+      this.bikeKg = this.settings.value().bikeKg;
+      this.dragArea = { upright: .44, hoods: .32, drops: .27 }[this.settings.value().posture];
+      this.course.powerBased.set(this.usePowerMotion());
+      this.motionLocked.set(true);
+    }
     const now = performance.now();
     this.lastTickMs = now;
     this.idleSeconds = 0;
@@ -356,7 +428,7 @@ export class RideSession implements OnDestroy {
       this.origin = now;
       this.recording = {
         id: localId(),
-        title: this.course.open() ? (this.course.routing() ? 'Route ride' : 'Free ride') : this.workoutTitle(),
+        title: this.course.open() && !this.course.routing() ? 'Free ride' : this.workoutTitle(),
         start: Date.now(), mode: this.devices.mode(),
         style: this.course.style(), ftpTest: this.course.open() ? undefined : this.workout().ftpTest, blocks: this.plan().blocks, events: [], packets: [], rows: []
       };
@@ -385,6 +457,7 @@ export class RideSession implements OnDestroy {
     this.stop();
     this.clock.reset();
     this.course.reset();
+    this.motionLocked.set(false);
     this.control.enabled.set(false);
     this.stopRecoveryMonitor();
     this.rampMonitor.reset();
@@ -415,12 +488,16 @@ export class RideSession implements OnDestroy {
     this.lastCheckpoint = 0;
     this.lastCheckpointedSeq = 0;
     this.lastScoreSecond = -1;
+    this.power = new RidePower();
+    this.wheelSeconds.clear();
+    this.rideMeters.set(null);
+    this.averagePower.set(null);
+    this.workKj.set(null);
     this.powerWindow = [];
     this.blockStats = [];
     this.displayWatts.set(null);
     this.blockStatuses.set([]);
-    this.liveTrace.set([]);
-    this.telemetryTrace.set([]);
+    this.powerTrace.set([]);
     this.hydrationAlert.set(false);
     this.nutritionAlert.set(false);
     this.elapsed.set(0);
@@ -446,6 +523,12 @@ export class RideSession implements OnDestroy {
       packets: activity.packets.slice(),
       events: activity.events.slice()
     };
+    for (const [i, row] of activity.rows.entries()) if (row.watts !== undefined) this.power.add(i * 1000, row.watts);
+    this.averagePower.set(this.power.average);
+    this.workKj.set(this.power.workKj);
+    for (const row of activity.rows) {
+      if (row.speed !== undefined) this.rideMeters.update(m => (m ?? 0) + row.speed!);
+    }
     this.lastCheckpointedSeq = activity.packets.length;
     const total = this.course.open() ? Infinity : this.plan().duration;
     const resumeAt = Math.max(0, Math.min(elapsedSeconds, total));
@@ -596,10 +679,14 @@ export class RideSession implements OnDestroy {
     // Real-ride auto-pause (3 s stop) and smart auto-resume grace (2 s pedalling).
     if (!pause && !protectionTriggeredPause && isReal && (this.autoPaused() || this.settings.value().autoPause) && (this.course.open() || !this.workout().ftpTest)) {
       const live = this.devices.live();
-      if (isPedallingStopped(live.cadence, live.speed, live.watts)) {
+      const routing = this.course.routing();
+      const stopped = routing
+        ? routeStopped(this.autoPaused() ? (this.course.powerBased() ? 0 : live.speed) : this.course.displaySpeed(live.speed), live.cadence, live.watts)
+        : isPedallingStopped(live.cadence, live.speed, live.watts);
+      if (stopped) {
         this.idleSeconds += dt;
         this.resumeSeconds = 0;
-        if (!this.autoPaused() && this.idleSeconds >= 3 && !progress.finished) {
+        if (!this.autoPaused() && this.idleSeconds >= (routing ? 10 : 3) && !progress.finished) {
           const frozen = this.clock.tick(now, true);
           this.recording!.events.push({offset: Math.floor(now - this.origin), active: frozen.elapsed, running: false});
           this.elapsed.set(frozen.elapsed);
@@ -616,7 +703,7 @@ export class RideSession implements OnDestroy {
           this.resumeSeconds += dt;
           if (this.resumeSeconds >= 2) {
             this.recording!.events.push({offset: Math.floor(now - this.origin), active: this.elapsed(), running: true});
-            this.course.distance.reset();
+            this.course.resetMotion();
             this.clock.start(now, this.course.open() ? Infinity : this.plan().duration, 1);
             this.autoPaused.set(false);
             this.resumeSeconds = 0;
@@ -659,10 +746,13 @@ export class RideSession implements OnDestroy {
       if (c.lapEnd() && !pause) { tick = this.clock.tick(now,true); pause = true; }
       while (c.rows.length < Math.floor(tick.elapsed)) {
         const meters = this.simulated() ? Math.min(c.meters(),previous + (c.rows.length + 1 - before)*c.simSpeed()) : c.meters();
-        const hasSpeed = this.simulated() || this.devices.live().speed !== undefined;
+        const hasSpeed = this.simulated() || (c.powerBased()
+          ? this.devices.live().watts !== undefined && c.routeSpeed() !== undefined
+          : this.devices.live().speed !== undefined);
         const pos = c.routing() && hasSpeed ? c.positionAtMeters(meters) : {};
         c.rows.push({offset:0, block:c.lap()-1, target:c.routing() ? 0 : this.freeTargetWatts(),
           meters:hasSpeed ? meters : undefined,
+          virtualSpeedMs: c.powerBased() && hasSpeed ? c.routeSpeed() : undefined,
           grade:c.grade() ?? undefined, level:c.routing() ? undefined : c.level(),
           ...pos,
           ...(this.simulated() ? {watts:c.simWatts(),cadence:this.freeTargetCadence(),speed:c.simSpeed()} : {})});
@@ -674,18 +764,16 @@ export class RideSession implements OnDestroy {
     const liveCur = this.current();
     const sec = Math.floor(tick.elapsed);
     if (sec !== this.lastScoreSecond && !pause) {
+      for (const [second, speed] of this.wheelSeconds) {
+        if (second >= sec) continue;
+        this.rideMeters.update(m => (m ?? 0) + speed);
+        this.wheelSeconds.delete(second);
+      }
       this.lastScoreSecond = sec;
-      this.powerWindow.push(liveCur.watts);
-      if (this.powerWindow.length > 10) this.powerWindow.shift();
+      const trace = this.power.recent(sec);
+      this.powerTrace.set(trace);
+      this.powerWindow = trace.slice(-10);
       this.displayWatts.set(rollingAverage(this.powerWindow, this.settings.value().powerSmoothing));
-      this.liveTrace.update(list => [...list.slice(-59), { target: liveCur.target, actual: liveCur.watts }]);
-      const snapLive = this.devices.live();
-      this.telemetryTrace.update(list => [...list.slice(-89), {
-        watts: liveCur.watts,
-        cadence: liveCur.cadence,
-        hr: snapLive.hr ?? null,
-        speedKmh: snapLive.speed === undefined ? null : Math.round(snapLive.speed * 36) / 10
-      }]);
 
       // Configurable hydration & nutrition reminders (each displays for 15 active seconds).
       const prefs = this.settings.value();
@@ -757,7 +845,9 @@ export class RideSession implements OnDestroy {
     if (!pause && !tick.finished) {
       if (this.control.active()) {
         if (c.routing()) {
-          const g = c.stabilizedGrade(Math.max(0.2, dt));
+          const live = this.devices.live();
+          this.control.diagnostics.setTerrain(c.grade(), live.cadence, live.speed, live.watts);
+          const g = c.stabilizedGrade(Math.max(0.2, dt), this.control.protocol() === 'fec-ble');
           this.control.set('grade', Math.round(g.trainerGradePct * 100));
         } else if (c.open() || (!this.ergMode() && this.control.capabilities().resistance)) {
           const limits = this.control.capabilities().resistance!;
@@ -813,11 +903,11 @@ export class RideSession implements OnDestroy {
     });
     if (c.open()) {
       const last = rec.rows.at(-1);
-      if (last && (this.simulated() || rec.packets.some(p => p.values.speed !== undefined))) {
-        last.meters = c.meters();
-      }
+      const hasSpeed = this.simulated() || rec.packets.some(p =>
+        c.powerBased() ? p.values.watts !== undefined : p.values.speed !== undefined);
+      if (last && hasSpeed) last.meters = c.meters();
       rec.complete = false;
-      const hasSpeed = this.simulated() || rec.packets.some(p => p.values.speed !== undefined);
+      if (c.routing()) rec.routeMotion = c.powerBased() ? 'power' : 'wheel';
       rec.routeMeters = hasSpeed ? c.meters() : undefined;
       rec.elevationGainM = c.routing() && c.route()?.ascent !== null && hasSpeed
         ? Math.round(c.climbedM() * 10) / 10
@@ -829,6 +919,9 @@ export class RideSession implements OnDestroy {
       })).filter(b => b.seconds > 0);
     }
     project(rec.packets, rec.rows);
+    if (rec.routeMotion === 'power') {
+      for (const row of rec.rows) if (row.watts === undefined) delete row.virtualSpeedMs;
+    }
     return { ...rec, complete: complete ? true : rec.complete };
   }
 

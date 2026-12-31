@@ -8,8 +8,18 @@ import type { CommandRecord, DiagnosticLogEntry } from '@workout/trainer/command
  */
 @Injectable({ providedIn: 'root' })
 export class TrainerDiagnostics {
-  readonly entries = signal<DiagnosticLogEntry[]>([]);
-  readonly commands = signal<CommandRecord[]>([]);
+  // Keep a full session without copying the entire event log on every BLE packet.
+  private readonly entries: DiagnosticLogEntry[] = [];
+  private readonly records = new Map<number, CommandRecord>();
+  commands() { return Array.from(this.records.values()); }
+  readonly gradeReport = signal<string | null>(null);
+  readonly massReport = signal<string | null>(null);
+  private terrain?: Pick<DiagnosticLogEntry, 'roadGradient' | 'cadence' | 'speed' | 'measuredPower'>;
+
+  setTerrain(roadGradient: number | null, cadence?: number, speed?: number, measuredPower?: number) {
+    this.terrain = {roadGradient, cadence, speed, measuredPower};
+  }
+
   readonly interruptions = signal(0);
   readonly reconnections = signal(0);
 
@@ -27,8 +37,11 @@ export class TrainerDiagnostics {
   }
 
   resetSession() {
-    this.entries.set([]);
-    this.commands.set([]);
+    this.entries.length = 0;
+    this.records.clear();
+    this.gradeReport.set(null);
+    this.massReport.set(null);
+    this.terrain = undefined;
     this.interruptions.set(0);
     this.reconnections.set(0);
     this.activeRideTimeSec = 0;
@@ -43,20 +56,15 @@ export class TrainerDiagnostics {
       event,
       ...extra
     };
-    this.entries.update(list => [...list.slice(-999), entry]);
+    if (event.startsWith('FE-C reported grade ')) this.gradeReport.set(event + ' · ' + this.activeRideTimeSec + ' s');
+    if (event.startsWith('FE-C mass ') || event.startsWith('FE-C route mass ')) this.massReport.set(event);
+    this.entries.push(entry);
   }
 
   recordCommand(record: CommandRecord) {
-    this.commands.update(list => {
-      const idx = list.findIndex(c => c.id === record.id);
-      if (idx >= 0) {
-        const copy = list.slice();
-        copy[idx] = record;
-        return copy;
-      }
-      return [...list.slice(-499), record];
-    });
+    this.records.set(record.id, record);
     this.recordEvent(`command:${record.mode}`, {
+      ...(record.mode === 'gradient' ? this.terrain : undefined),
       mode: record.mode,
       requestedTarget: record.requested,
       transmittedTarget: record.sent,
@@ -84,8 +92,8 @@ export class TrainerDiagnostics {
       protocol: this.protocol,
       interruptions: this.interruptions(),
       reconnections: this.reconnections(),
-      commands: this.commands().slice(),
-      events: this.entries().slice()
+      commands: this.commands(),
+      events: this.entries.slice()
     };
   }
 

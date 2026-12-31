@@ -17,7 +17,6 @@ import {
 export class TrainerSettings {
   readonly prefs = inject(TrainerPreferences);
   readonly devices = inject(Devices);
-  readonly hills: (25 | 50 | 75 | 100)[] = [25, 50, 75, 100];
 
   readonly profile = computed(() => {
     const trainer = this.devices.sources().find(s => s.kind === 'trainer');

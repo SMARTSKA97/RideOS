@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, signa
 import { Settings, accents } from './core/settings';
 import { APP_CONFIG } from './core/config';
 import { Navigation } from './core/navigation';
+import { RideArchive } from './core/ride-archive';
 import { RideStore } from './core/store';
 import { SecretsVault } from './core/secrets';
 import { IntervalsUploader } from './core/intervals-uploader';
@@ -39,6 +40,7 @@ export class App {
   readonly session = inject(RideSession);
   readonly settings = inject(Settings);
   readonly store = inject(RideStore);
+  readonly archive = inject(RideArchive);
   readonly secrets = inject(SecretsVault);
   readonly uploader = inject(IntervalsUploader);
   readonly sync = inject(SyncClient);
@@ -65,7 +67,7 @@ export class App {
     { label: '29" MTB', mm: 2298 }
   ];
 
-  readonly deviceCount = computed(() => String(this.session.devices.sources().length));
+  readonly deviceCount = computed(() => this.session.devices.sources().length);
 
   readonly showChrome = computed(() => {
     const p = this.nav.page();

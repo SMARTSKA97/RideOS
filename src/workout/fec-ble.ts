@@ -403,7 +403,7 @@ export function encodeRequestDataPage(pageNumber: number): Uint8Array {
     0xff,
     0xff,
     0xff,
-    0x80,
+    0x01, // Request one broadcast response.
     pageNumber & 0xff,
     0x01
   ]);

@@ -9,3 +9,8 @@ src/client/android/app/build
 src/client/android/build
 out
 **/.env*
+**/*.p12
+**/*.pfx
+**/*.dpapi
+**/*.jks
+**/*.keystore
