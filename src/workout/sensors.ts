@@ -1,7 +1,15 @@
 export type Metric = 'watts' | 'cadence' | 'speed' | 'hr';
 export type Values = Partial<Record<Metric, number>>;
 export type Mode = 'Smart' | 'Classic' | 'Simulator';
-export type Packet = { sequence: number; elapsedMs: number; activeMs: number; source: string; values: Values };
+export interface NotificationMetadata {
+  nativeReceivedAt?: number; // Android monotonic milliseconds since boot
+  deviceEventCount?: number;
+  deviceElapsedTicks?: number;
+  page?: number;
+}
+export type Packet = NotificationMetadata & {
+  timing?: { javascriptReceivedAt: number; parsedAt: number; physicsProcessedAt?: number; recordedAt: number };
+  sequence: number; elapsedMs: number; activeMs: number; source: string; values: Values };
 export const services = { trainer: [0x1826, 0x2ad2], rotation: [0x1816, 0x2a5b],
   power: [0x1818, 0x2a63], heart: [0x180d, 0x2a37] } as const;
 export type Sensor = keyof typeof services;

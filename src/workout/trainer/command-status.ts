@@ -1,6 +1,7 @@
 import type { TrainerControlMode } from './control-state.ts';
 
 export type CommandLifecycleStatus =
+  | 'write-failed'
   | 'requested'
   | 'validated'
   | 'sent'
@@ -148,16 +149,17 @@ export class CommandTracker {
       this.finalize(active.record, 'cancelled', input.at, 'Stale generation');
       return null;
     }
-    if (this.completedIds.has(active.record.id)) return null;
+    if (!Number.isFinite(input.at) || input.at > active.deadlineAt || input.at < active.record.sentAt || this.completedIds.has(active.record.id)) return null;
     if (active.record.commandCode !== undefined && input.commandCode !== active.record.commandCode) {
       return null;
     }
-    if (active.record.sequenceNumber !== undefined && input.sequenceNumber !== undefined &&
+    if (active.record.sequenceNumber !== undefined &&
         input.sequenceNumber !== active.record.sequenceNumber) {
       return null;
     }
     if (input.status === 'pending') return null;
 
+    if (input.sequenceNumber !== undefined) active.record.sequenceNumber = input.sequenceNumber;
     const status: CommandLifecycleStatus =
       input.status === 'accepted' ? 'accepted' :
       input.status === 'unsupported' ? 'unsupported' : 'rejected';
@@ -175,6 +177,11 @@ export class CommandTracker {
       input.reason,
       status === 'accepted' ? active.record.sent : undefined
     );
+  }
+
+  writeFailed(id: number, now: number, reason: string) {
+    if (this.pending?.record.id !== id) return null;
+    return this.finalize(this.pending.record, 'write-failed', now, reason);
   }
 
   markUnconfirmed(now: number, reason = 'Confirmation unavailable'): CommandRecord | null {
@@ -252,6 +259,7 @@ export class CommandTracker {
 
 export function commandStatusLabel(status: CommandLifecycleStatus): string {
   switch (status) {
+    case 'write-failed': return 'Bluetooth write failed';
     case 'requested': return 'Requested';
     case 'validated': return 'Validated';
     case 'sent': return 'Sent';

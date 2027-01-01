@@ -8,6 +8,7 @@ export interface TrainerReportMetrics {
   acknowledged: number;
   unconfirmed: number;
   rejected: number;
+  writeFailures?: number;
   unsupported: number;
   timedOut: number;
   acknowledgementRatePct: number | null;
@@ -59,7 +60,7 @@ export function buildTrainerReport(input: TrainerReportInput): TrainerReportMetr
     freeRide = false
   } = input;
 
-  const sentCommands = commands.filter(c => c.status !== 'unchanged' && c.status !== 'cancelled' && c.mode !== 'acquire');
+  const sentCommands = commands.filter(c => c.status !== 'write-failed' && c.status !== 'unchanged' && c.status !== 'cancelled' && c.mode !== 'acquire');
   const acknowledged = sentCommands.filter(c => c.status === 'accepted').length;
   const unconfirmed = sentCommands.filter(c => c.status === 'unconfirmed' || c.status === 'sent').length;
   const rejected = sentCommands.filter(c => c.status === 'rejected').length;
@@ -110,6 +111,7 @@ export function buildTrainerReport(input: TrainerReportInput): TrainerReportMetr
     acknowledged,
     unconfirmed,
     rejected,
+    writeFailures: commands.filter(c => c.status === 'write-failed').length,
     unsupported,
     timedOut,
     acknowledgementRatePct,

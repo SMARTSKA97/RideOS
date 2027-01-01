@@ -1,3 +1,4 @@
+import { SecondAverage } from './second-average.ts';
 import type { Block } from './ride';
 
 export interface WorkoutMetrics {
@@ -224,14 +225,16 @@ export function blockAccuracyStatus(hits: number, valid: number): 'hit' | 'miss'
   return hits / valid >= 0.75 ? 'hit' : 'miss';
 }
 
-/** Same last-reading-per-active-second rule as the activity export. */
+/** Same per-second projection as the activity export. */
 export class RidePower {
+  private readonly bucket = new SecondAverage();
   private readonly samples = new Map<number, number>();
   private total = 0;
 
   add(activeMs: number, watts: number) {
     const second = Math.floor(activeMs / 1000);
     if (second < 0 || !Number.isFinite(second) || !Number.isFinite(watts)) return;
+    watts = this.bucket.add(activeMs, watts);
     this.total += watts - (this.samples.get(second) ?? 0);
     this.samples.set(second, watts);
   }

@@ -3,10 +3,33 @@
   <form method="dialog"><button autofocus class="rounded-full px-4 py-1.5 text-xs">Done</button></form>
 </div>
 
+<details class="mb-3"><summary>Road physics and energy</summary>
+  <label class="block">Rolling coefficient {{prefs().rolling}}
+    <input #rr type="range" min=".001" max=".025" step=".001" [value]="prefs().rolling" (change)="settings.update({rolling:rr.valueAsNumber})"></label>
+  <label class="block">Air density {{prefs().airDensity}} kg/m3
+    <input #rho type="range" min=".7" max="1.5" step=".005" [value]="prefs().airDensity" (change)="settings.update({airDensity:rho.valueAsNumber})"></label>
+  <label class="block">Estimated gross efficiency {{prefs().efficiencyPct}}%
+    <input #eff type="range" min="15" max="30" [value]="prefs().efficiencyPct" (change)="settings.update({efficiencyPct:eff.valueAsNumber})"></label>
+  <p>Applies to new rides. Road physics settings affect virtual motion only.</p>
+</details>
+<label>FTP (watts)
+  <input #ftpInput type="number" min="30" max="800" [value]="prefs().ftp">
+  <button type="button" (click)="setFtp(ftpInput.valueAsNumber)">Confirm FTP</button>
+</label>
+@if (!prefs().ftpHistory.length) { <p>Unverified FTP. Confirm your threshold before using training load.</p> }
 <h3 class="mt-5 mb-2 text-xs font-bold uppercase tracking-wider text-accent">Indoor cycling</h3>
 <section class="rounded-2xl border border-line bg-control p-4">
   <div class="flex justify-between"><strong>Gradient toughness</strong><strong class="text-accent">{{trainer.value().hillDifficultyPct}}%</strong></div>
   <p class="my-2 text-xs text-muted">For the next route on {{trainer.value().trainerName || 'the current trainer profile'}}. A 6% climb requests {{6 * trainer.value().hillDifficultyPct / 100}}% before trainer limits.</p>
+  <label class="block">FE-C flat-road rolling coefficient
+    <select #flat [value]="trainer.value().flatRolling ?? ''" (change)="trainer.update({flatRolling:flat.value ? +flat.value : undefined})">
+      <option value="">Trainer default</option>
+      @for (k of [.002, .004, .006, .008, .01]; track k) { <option [value]="k">{{k}}</option> }
+    </select>
+  </label>
+  <p class="text-xs">Only applies at zero grade on compatible trainers. Physical response requires verification.</p>
+  <input #difficulty type="range" min="0" max="100" aria-label="Gradient toughness percent" class="w-full"
+    [value]="trainer.value().hillDifficultyPct" (change)="trainer.update({hillDifficultyPct:difficulty.valueAsNumber})">
   <div class="grid grid-cols-4 gap-2" role="group" aria-label="Gradient toughness">
     @for (pct of hills; track pct) {
       <button type="button" class="rounded-xl py-3 text-sm font-bold" [attr.aria-pressed]="trainer.value().hillDifficultyPct === pct"

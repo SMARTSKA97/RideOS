@@ -85,7 +85,33 @@
           Guidance only (leave trainer resistance alone)
         </label>
       }
+      <label><input type="checkbox" [checked]="original()" (change)="alternate.set(null); original.set(!original())"> Use original elevation for this route ride</label>
+        <label>Loops
+          <select #loops [value]="session.course.loopMode()" (change)="session.course.loopMode.set(loops.value === 'target' ? 'target' : loops.value === 'continuous' ? 'continuous' : 'manual')">
+            <option value="manual">Pause after each</option>
+            <option value="continuous">Continuous</option>
+            <option value="target">Pause at target</option>
+          </select>
+        </label>
+        @if (session.course.loopMode() === 'target') {
+          <label>Target loops <input #count type="number" min="1" max="100" [value]="session.course.targetLoops()" (change)="session.course.targetLoops.set(count.validity.valid && count.value ? count.valueAsNumber : 2)" /></label>
+        }
       @if (routePreview(); as rt) {
+        <details class="my-3">
+          <summary>Elevation source: {{selected()?.kind ?? (original() ? 'original' : 'corrected')}}</summary>
+          <p>Use a GPX or TCX with the same starting point and direction. Verify bridges, tunnels and flyovers before selecting terrain data.</p>
+          <label class="block">Trusted profile <input type="file" #trusted accept=".gpx,.tcx" (change)="useProfile(trusted.files?.[0], 'trusted');trusted.value=''"></label>
+          <label class="block">Terrain provider file <input type="file" #terrain accept=".gpx,.tcx" (change)="useProfile(terrain.files?.[0], 'terrain');terrain.value=''"></label>
+          @if (selected()) { <button type="button" (click)="alternate.set(null)">Return to imported profile</button> }
+        </details>
+        @if (quality(); as q) {
+          <p>Ascent {{q.raw?.toFixed(1) ?? 'unknown'}} m original / {{q.corrected?.toFixed(1) ?? 'unknown'}} m corrected. Geography unverified.</p>
+          @if (q.stats; as g) {
+            @if (q.rawStats; as raw) { <p>Original grade {{raw.min.toFixed(2)}}% to {{raw.max.toFixed(2)}}%.</p> }
+            <p>{{g.terrain}}. Selected elevation range {{g.range.toFixed(1)}} m. Grade {{g.min.toFixed(2)}}% to {{g.max.toFixed(2)}}%.</p>
+            @if (g.steep || q.warning) { <p role="alert">Check steep grades or substantial elevation corrections before riding.</p> }
+          }
+        } @else { <p>Elevation unknown</p> }
         <div class="mt-4">
           <input aria-label="Route name" type="text" #rnm maxlength="64" [value]="routeName()" (input)="routeName.set(rnm.value)"
             class="mb-3 w-full rounded-2xl border border-line bg-control px-3 py-2 text-base font-bold text-[#f4f7f5]">
@@ -134,8 +160,9 @@
                   </svg>
                 }
               </div>
+              <button type="button" class="text-accent" (click)="previewSaved(sr.route, sr.name)">Preview route quality and elevation</button>
               <div class="mt-3 flex gap-2">
-                <button type="button" class="flex-1 rounded-xl bg-accent px-2 py-2 text-xs font-bold text-black" (click)="startRouteRide(sr.route, sr.name)">{{simulateRoute(sr.route) ? 'Ride with slope control' : 'Ride without control'}}</button>
+                <button type="button" class="flex-1 rounded-xl bg-accent px-2 py-2 text-xs font-bold text-black" (click)="startRouteRide(sr.route, sr.name)" >{{simulateRoute(sr.route) ? 'Ride with slope control' : 'Ride without control'}}</button>
                 <button type="button" class="rounded-xl px-3 text-xs text-muted" [attr.aria-label]="'Remove ' + sr.name" (click)="store.removeRoute(sr.id)">Remove</button>
               </div>
             </div>

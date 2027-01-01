@@ -46,7 +46,7 @@ internal static class StravaEndpoints
             });
             return Results.Redirect(QueryHelpers.AddQueryString("https://www.strava.com/oauth/authorize",
                 new Dictionary<string,string?> { ["client_id"] = options.ClientId, ["redirect_uri"] = options.Callback,
-                    ["response_type"] = "code", ["scope"] = "activity:write", ["state"] = state.ToString() }));
+                    ["response_type"] = "code", ["scope"] = "activity:write,activity:read", ["state"] = state.ToString() }));
         });
         group.MapGet("/callback", (HttpContext ctx, IMemoryCache cache, Guid state, string? scope, string? code) =>
         {
@@ -86,7 +86,7 @@ internal static class StravaEndpoints
         try
         {
             var activity = await provider.UploadAsync(request.RideId, ticket.Code, request.Fit, ct);
-            return activity.HasValue ? Results.Ok(new { activity }) : Results.Accepted();
+            return activity is not null ? Results.Ok(activity) : Results.Accepted();
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {

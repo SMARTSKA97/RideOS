@@ -1,6 +1,6 @@
 # RideOS
 
-**RideOS v1.5.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
+**RideOS v1.6.0** is an offline-first indoor cycling training app for **Android** and **Web**, built with **Angular 21**, **Tailwind CSS 4**, **Capacitor 9**, **.NET 10**, and **PostgreSQL 18 (Flyway)**.
 
 It connects directly to real Bluetooth cycling hardware — **Smart trainers (FTMS and FE-C over BLE candidate support)** and **Classic speed, cadence, power, and heart rate sensors** — with structured workouts, FTP tests, GPX/TCX/FIT routes, Strava/Intervals.icu compatible exports, and optional self-hosted cloud sync.
 
@@ -24,7 +24,7 @@ It connects directly to real Bluetooth cycling hardware — **Smart trainers (FT
   - Set gradient toughness in Settings and follow the route map, turn cues, elevation profile and distance to the summit.
   - Use rider weight and live power to model speed, cornering and downhill coasting. Track distance and estimated elevation gain across laps and partial finishes.
   - Compare the target slope with the last grade sent to an FE-C trainer. Open Controls to check for trainer feedback.
-  - Export **FIT** and **TCX** files with full GPS map coordinates and altitude for **Strava** and **Intervals.icu**
+  - Export indoor **FIT** and **TCX** without GPS, or select TCX with route, virtual FIT or route-only GPX to share coordinates.
 - **Analytics, Motivation & Reminders**
   - Normalized Power (NP), Intensity Factor (IF), TSS, power duration curve, time in zones, aerobic drift (Pw:HR), and 60 s HR recovery
   - 42-day **Fitness (CTL)**, **Fatigue (ATL)**, and **Form (TSB)** dashboard, personal records, 7d/30d **RIDES / TIME / kJ / KM / ELEV** totals, 28-day heatmap, weekly goals, streaks, and badges
@@ -148,7 +148,7 @@ tests/                Deterministic Node test suite (35/35 passing)
 
 ## Hardware Validation Status
 
-- Automated unit tests (`ride.mjs` + `ble-compatibility.mjs`), protocol decoding/encoding, adapter selection, safety invariants, Angular production build, Capacitor Android sync, `.NET 10` build, and live TCX GPS/elevation upload to Strava are tracked in CI/handoff checks.
+- Automated unit tests (`ride.mjs` + `ble-compatibility.mjs`), protocol decoding/encoding, adapter selection, safety invariants, Angular production build, Capacitor Android sync, `.NET 10` build, and live indoor FIT upload to Strava are tracked in CI/handoff checks.
 - **Physical Van Rysel D900 (`VANRYSEL-HT-5009`) compatibility**: nRF Connect confirmed GATT services (`0x1818`, `0x1816`, `0x180A`, `0xFE59`, `6e40fec1-...` with `fec2` NOTIFY and `fec3` WRITE/WRITE_WITHOUT_RESPONSE, Nordic UART `6e400001-...`, proprietary `8ce5cc01-...`) with FTMS `0x1826` absent. The rider reports a short physical ride with D900 telemetry, Amazfit T-Rex 3 HR and a successful Strava import. Trainer command effects and long-duration reliability still require validation.
 - DFU (`0xFE59`), Nordic UART (`6e400001-...`), and proprietary characteristics (`8ce5cc01-...`) are never accessed automatically.
 
@@ -167,13 +167,21 @@ Use a single API instance or sticky routing for the short-lived in-memory receip
 
 ## Handoff Log
 
+- **1.6.0 CI** The lockfile includes the two missing emnapi dependencies. Android builds continue without automatic publication when the previous SHA or release file is missing. Run `node --test tests/android-release.mjs` to check release decisions. See the [20-item verification register](V1.6.0-VERIFICATION.md) for device and platform checks.
+
+- **TCX with route** exports recorded route coordinates for manual upload as `-route.tcx`. Indoor TCX and automatic uploads still exclude coordinates. Check indoor classification after uploading a route.
+
+- **1.6.0** adds indoor export defaults, explicit coordinate sharing, loop modes, power gap coasting, FTP snapshots and route elevation checks. Direct Strava upload requests activity read access to check classification. A failed read leaves the upload intact. Check indoor status manually if unknown.
+- Run `npm test` from `src/client` for synthetic replay and Garmin SDK checks. Use `replayPower(activity, selectedRoute, physics)` for power replay with the selected profile and version 2 settings. Power, cadence and HR are time-weighted inside populated seconds. The first observation represents the start of that second and later readings apply from their own timestamps. Entirely silent seconds stay empty. Older modeled routes without virtual speed omit speed in exports. Packet timing is relative to ride start on the JavaScript clock. Android BLE notification delivery uses milliseconds since boot. FE-C page 16 elapsed ticks and page 25 event counters are stored when received. The client prebuild script instruments the locked Bluetooth LE plugin to pass Android timing through the bridge. Run npm run build before direct Gradle builds. The periodic dropout cause remains unknown.
+- Before public distribution verify Android background timing, D900 grade and mass response, live upload classification and historical rides with private local fixtures. Do not commit those recordings.
+
 - **Android signing** — Test builds verify the original and successor certificate fingerprints and write a checksum. The Gradle code counter advances independently of the marketing version. Verify an in-place upgrade and archive access on the phone before distributing.
 
 - **Android folder archive** — The Test APK uses the existing Test ID and signing key. Check the folder picker, restore and persistence after restart on Android.
 
 - **v1.5.0** — Initial Android version code 1005001. This update adds route physics, climb guidance, FE-C feedback and optional Strava uploads. D900 hardware testing and live Strava verification remain pending.
 
-- **Route physics and navigation** — Enter rider mass in Profile and enable road physics. A graded route with live power at start uses rider and bike mass, posture, gravity, rolling resistance, wheel inertia and estimated bend radius. Motion mode stays fixed for the ride. Wheel speed remains a sensor channel. Measured zero watts permits coasting, while gaps over two seconds reset integration. The illustrated road, arrow and climb previews use course geometry. They are estimates, with no street tiles or surveyed turn instructions. Tested using deterministic packets and synthetic mobile browser rides. Physical trainer response remains unverified.
+- **Route physics and navigation** — Enter rider mass in Profile and enable road physics. A graded route with live power at start uses rider and bike mass, posture, gravity, rolling resistance, wheel inertia and estimated bend radius. Motion mode stays fixed for the ride. Wheel speed remains a sensor channel. Measured zero watts permits coasting, and power gaps over two seconds switch to passive motion bounded at ten seconds. The illustrated road, arrow and climb previews use course geometry. They are estimates, with no street tiles or surveyed turn instructions. Tested using deterministic packets and synthetic mobile browser rides. Physical trainer response remains unverified.
 
 - **FE-C acknowledgements** — After a load write, RideOS requests one Page 71 status using Page 70 if no terminal response has arrived. The request stays in the same serialized operation and does not resend resistance. A pass must match the command and encoded target and pass sequence checks. Synthetic tests cover polling, mismatches, silence, rejection and rollover. Verify response counts on hardware. An acknowledgement does not measure pedal torque.
 

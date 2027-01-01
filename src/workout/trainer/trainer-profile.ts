@@ -17,6 +17,8 @@ export interface CapabilityAssessment {
   ergPowerControl: CapabilityConfidence;
   gradientSimulation: CapabilityConfidence;
   commandAcknowledgement: CapabilityConfidence;
+  gradeReadback: CapabilityConfidence;
+  massConfiguration: CapabilityConfidence;
   calibration: CapabilityConfidence;
 }
 
@@ -40,7 +42,8 @@ export interface PersistedTrainerPreferences {
   autoControlOptIn: boolean;
   maxErgPowerW: number;
   startingResistancePct: number;
-  hillDifficultyPct: 25 | 50 | 75 | 100;
+  hillDifficultyPct: number;
+  flatRolling?: number;
   powerTransitionSpeed: 'gentle' | 'balanced' | 'fast';
   lowCadenceProtection: boolean;
   autoReconnect: boolean;
@@ -92,6 +95,8 @@ export const VAN_RYSEL_D900_PROFILE: TrainerCompatibilityProfile = {
     ergPowerControl: 'unverified',
     gradientSimulation: 'unverified',
     commandAcknowledgement: 'unverified',
+    gradeReadback: 'unverified',
+    massConfiguration: 'unverified',
     calibration: 'unverified'
   },
   notes: 'GATT confirmed via nRF Connect: FE-C over BLE (6e40fec1). Power, cadence and speed verified by rider test; physical command effects require experimental verification.'
@@ -121,6 +126,8 @@ export function matchTrainerProfile(deviceName: string, protocol: string): Train
         ergPowerControl: 'detected',
         gradientSimulation: 'detected',
         commandAcknowledgement: 'available',
+        gradeReadback: 'unverified',
+        massConfiguration: 'unverified',
         calibration: 'unverified'
       },
       notes: 'Standard FTMS smart trainer profile.'
@@ -145,6 +152,8 @@ export function matchTrainerProfile(deviceName: string, protocol: string): Train
         ergPowerControl: 'unverified',
         gradientSimulation: 'unverified',
         commandAcknowledgement: 'unverified',
+        gradeReadback: 'unverified',
+        massConfiguration: 'unverified',
         calibration: 'unverified'
       },
       notes: 'Generic FE-C over BLE smart trainer profile.'
@@ -160,8 +169,7 @@ export function matchTrainerProfile(deviceName: string, protocol: string): Train
 export function sanitizeTrainerPreferences(raw: unknown): PersistedTrainerPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const hill = obj['hillDifficultyPct'];
-  const validHill: 25 | 50 | 75 | 100 =
-    hill === 25 || hill === 50 || hill === 75 || hill === 100 ? hill : 50;
+  const validHill = typeof hill === 'number' && Number.isInteger(hill) && hill >= 0 && hill <= 100 ? hill : 50;
   const mode = obj['preferredMode'];
   const validMode: PersistedTrainerPreferences['preferredMode'] =
     mode === 'erg' || mode === 'resistance' || mode === 'gradient' || mode === 'guidance' ? mode : 'erg';
@@ -180,6 +188,8 @@ export function sanitizeTrainerPreferences(raw: unknown): PersistedTrainerPrefer
     maxErgPowerW: Number.isFinite(maxErg) ? Math.max(100, Math.min(1200, Math.round(maxErg))) : 300,
     startingResistancePct: Number.isFinite(startRes) ? Math.max(0, Math.min(50, Math.round(startRes))) : 10,
     hillDifficultyPct: validHill,
+    flatRolling: typeof obj['flatRolling'] === 'number' && obj['flatRolling'] >= .001 && obj['flatRolling'] <= .012
+      ? obj['flatRolling'] : undefined,
     powerTransitionSpeed: validSpeed,
     lowCadenceProtection: obj['lowCadenceProtection'] !== false,
     autoReconnect: obj['autoReconnect'] !== false,

@@ -104,6 +104,7 @@ export class TrainerControl {
   private adapterOptions(): TrainerAdapterOptions {
     const p = this.prefs.value();
     return {
+      flatRolling: p.flatRolling,
       confirmationPolicy: p.controlConfirmation,
       maxStepWatts: transitionSpeedToStepWatts(p.powerTransitionSpeed),
       profileMaxWatts: p.maxErgPowerW
@@ -324,7 +325,10 @@ export class TrainerControl {
     this.busy.set(true);
     const generation = this.generation;
     const adapter = this.adapter;
-    this.nextWrite = performance.now() + 1000;
+    const previous = this.targetState();
+    const lastGrade = previous?.mode === 'gradient' ? previous.sent * (adapter.protocol === 'fec-ble' ? 100 : 1) : undefined;
+    const steady = type === 'grade' && lastGrade !== undefined && Math.abs(lastGrade - target) < 10 && target !== 0;
+    this.nextWrite = performance.now() + (steady ? 1500 : 1000);
     const mode = type === 'power' ? 'erg' : type === 'grade' ? 'gradient' : 'resistance';
 
     const call = type === 'power'

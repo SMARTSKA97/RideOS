@@ -12,13 +12,14 @@ import config from '../../core/integrations.json';
         <a class="block rounded-xl bg-control p-3 text-center text-accent" target="_blank" rel="noopener"
           [href]="'https://www.strava.com/activities/' + activityId()">View on Strava ↗</a>
       } @else if (configured) {
+        <p>RideOS requests activity read access to check indoor status after upload.</p>
         <button class="w-full rounded-xl border-none bg-[#bf3900] py-3 font-bold text-white"
           type="button" [disabled]="busy() || pending()" (click)="connect()">Upload to Strava</button>
         @if (state() && !busy()) {
           <p class="my-2">Authorize in Strava. If this screen does not update, paste the one-time receipt below.</p>
           <input #receipt type="password" autocomplete="off" class="w-full" aria-label="Strava receipt"
             placeholder="One-time receipt" (input)="value.set(receipt.value.trim())">
-          <p class="my-2 text-xs text-muted">The FIT file includes all recorded sensors and any route coordinates. Strava privacy settings apply.</p>
+          <p class="my-2 text-xs text-muted">Indoor FIT excludes route coordinates. Strava privacy settings apply.</p>
           <button type="button" class="w-full rounded-xl bg-accent py-3 text-black" [disabled]="!valid()"
             (click)="upload()">Send this workout</button>
         }
@@ -109,10 +110,12 @@ export class Strava {
         return;
       }
       if (!res.ok) throw Error();
-      const { activity } = await res.json();
+      const { activity, indoor } = await res.json();
       if (!Number.isSafeInteger(activity) || activity <= 0) throw Error();
       this.activityId.set(activity);
-      this.message.set('Workout uploaded.');
+      this.message.set(indoor === true ? 'Uploaded and verified as indoor or virtual.' :
+        indoor === false ? 'Warning: Strava shows an outdoor activity. Mark it Indoor before sharing.' :
+        'Uploaded. Check indoor status on Strava before sharing.');
       try { localStorage.setItem('rideos.strava.' + ride.id, String(activity)); } catch { /* Session only. */ }
     } catch {
       this.message.set('Upload unconfirmed. Check Strava for this workout before retrying.');

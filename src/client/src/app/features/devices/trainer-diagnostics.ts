@@ -12,6 +12,7 @@ export class TrainerDiagnostics {
   private readonly entries: DiagnosticLogEntry[] = [];
   private readonly records = new Map<number, CommandRecord>();
   commands() { return Array.from(this.records.values()); }
+  readonly latestGrade = signal<CommandRecord | null>(null);
   readonly gradeReport = signal<string | null>(null);
   readonly massReport = signal<string | null>(null);
   private terrain?: Pick<DiagnosticLogEntry, 'roadGradient' | 'cadence' | 'speed' | 'measuredPower'>;
@@ -39,6 +40,7 @@ export class TrainerDiagnostics {
   resetSession() {
     this.entries.length = 0;
     this.records.clear();
+    this.latestGrade.set(null);
     this.gradeReport.set(null);
     this.massReport.set(null);
     this.terrain = undefined;
@@ -62,6 +64,7 @@ export class TrainerDiagnostics {
   }
 
   recordCommand(record: CommandRecord) {
+    if (record.mode === 'gradient' && record.status !== 'unchanged') this.latestGrade.set(record);
     this.records.set(record.id, record);
     this.recordEvent(`command:${record.mode}`, {
       ...(record.mode === 'gradient' ? this.terrain : undefined),

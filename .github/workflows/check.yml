@@ -23,6 +23,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "26"
+      - run: node --test tests/android-release.mjs
       - working-directory: src/client
         run: |
           npm ci

@@ -1,9 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
+import { activityFtp } from '@workout/ftp-history';
+import { activityRows, verifyIndoor } from '@workout/export-normalizer';
+import { inspectPowerPackets } from '@workout/telemetry-quality';
+import { replayPower } from '@workout/ride-replay';
+import { timeline } from '@workout/activity-timeline';
 import { analyse, type Activity } from '@workout/activity';
 import { aerobicDrift, cadenceConsistency, compareDelta, hrRecovery, personalRecords, powerCurve, timeInZones } from '@workout/analysis';
 import { normalizedPower } from '@workout/metrics';
 import { calculateFtp } from '@workout/ftp';
-import { fit, tcx } from '@workout/formats';
+import { fit, tcx, routeGpx } from '@workout/formats';
 import { Settings } from '../../core/settings';
 import { RideStore } from '../../core/store';
 import { Strava } from './strava';
@@ -22,6 +27,41 @@ export class Review {
   private readonly settings = inject(Settings);
   private readonly store = inject(RideStore);
   readonly ride = input.required<Activity>();
+  private readonly checked = signal<{ activity: Activity; message: string } | null>(null);
+  readonly verification = computed(() => this.checked()?.activity === this.ride() ? this.checked()?.message : null);
+  async verifyFit() {
+    const activity = this.ride();
+    this.checked.set({ activity, message: 'Decoding indoor FIT...' });
+    try {
+      const { Decoder, Stream } = await import('@garmin/fitsdk');
+      const { messages, errors } = new Decoder(Stream.fromByteArray(fit(activity))).read();
+      const problems = verifyIndoor(activity, messages.recordMesgs ?? [], messages.sessionMesgs?.[0]);
+      if (errors.length) problems.push('decoder errors');
+      this.checked.set({ activity, message: problems.length ? 'Check ' + problems.join(', ') :
+        'Decoded indoor FIT matches the recording. GPS excluded.' });
+    } catch {
+      this.checked.set({ activity, message: 'FIT verification failed. Save JSON for review.' });
+    }
+  }
+  readonly hasRoute = computed(() => this.ride().rows.some(s => s.lat !== undefined && s.lon !== undefined));
+  readonly packetHealth = computed(() => inspectPowerPackets(this.ride().packets));
+  readonly replayResult = signal('');
+  replay() {
+    try {
+      const ride = this.ride();
+      const rows = replayPower(ride);
+      const diff = Math.abs((rows.at(-1)?.meters ?? 0) - (ride.routeMeters ?? 0));
+      const deviations = rows.filter((row, i) => Math.abs((row.meters ?? 0) - (ride.rows[i].meters ?? 0)) > 1).length;
+      this.replayResult.set(rows.length + ' seconds replayed. Final distance difference ' + diff.toFixed(2) +
+        ' m. Seconds differing by more than one metre: ' + deviations + '.');
+    } catch {
+      this.replayResult.set('Replay unavailable. Check the route profile, packet clock and physics settings.');
+    }
+  }
+  readonly times = computed(() => timeline(this.ride()));
+  readonly useCurrent = signal(false);
+  readonly threshold = computed(() => this.useCurrent() ? this.settings.value().ftp :
+    activityFtp(this.ride(), this.settings.value().ftpHistory, this.settings.value().ftp));
   readonly ftpSaved = signal(false);
   readonly ftpResult = computed(() => {
     const r = this.ride();
@@ -44,12 +84,12 @@ export class Review {
     const seconds = rows.length - this.stats().missingPower;
     if (seconds < 30) return null;
     const np = normalizedPower(rows.map(row => row.watts));
-    const ftp = this.settings.value().ftp;
+    const ftp = this.threshold();
     if (np === null || ftp <= 0) return null;
     const intensity = np / ftp;
     return { np, ftp, intensity, stress: Math.round(seconds * intensity ** 2 / 36) };
   });
-  readonly zones = computed(() => timeInZones(this.ride().rows, this.settings.value().ftp));
+  readonly zones = computed(() => timeInZones(this.ride().rows, this.threshold()));
   readonly drift = computed(() => aerobicDrift(this.ride().rows));
   readonly hrr = computed(() => hrRecovery(this.ride().rows, 60));
   readonly smooth = computed(() => cadenceConsistency(this.ride().rows));
@@ -68,9 +108,9 @@ export class Review {
     this.message.set(`Saved ${watts} W as your FTP on this device.`);
   }
   readonly elapsed = computed(() => this.ride().mode === 'Simulator' ? this.ride().rows.length :
-    Math.round((this.ride().events.at(-1)?.offset ?? 0) / 1000));
+    Math.round((this.ride().events.at(-1)?.offset ?? this.ride().rows.length * 1000) / 1000));
   readonly stats = computed(() => {
-    const r = this.ride(), stats = analyse(r.rows);
+    const r = this.ride(), stats = analyse(activityRows(r));
     return {
       ...stats,
       distance: r.routeMeters ?? stats.distance,
@@ -84,8 +124,9 @@ export class Review {
   readonly intervals = computed(() => {
     let offset = 0;
     const r = this.ride();
+    const resolved = activityRows(r);
     return r.blocks.map(b => {
-      const rows = r.rows.slice(offset, offset + b.seconds);
+      const rows = resolved.slice(offset, offset + b.seconds);
       offset += b.seconds;
       return { name:b.name, length:rows.length, ...analyse(rows) };
     }).filter(s => s.length);
@@ -133,12 +174,13 @@ export class Review {
 
       let t = 0;
       if (this.openRide()) {
+        const resolved = activityRows(r);
         const metric = s.watts === null ? 'speed' : 'watts';
-        const max = r.rows.reduce((high, row) => Math.max(high, row[metric] ?? 0), 1);
+        const max = resolved.reduce((high, row) => Math.max(high, row[metric] ?? 0), 1);
         const bars = Math.min(100, r.rows.length || 1);
         const stepW = plotW / bars;
         for (let i = 0; i < bars; i++) {
-          const n = r.rows[Math.floor(i * r.rows.length / bars)]?.[metric];
+          const n = resolved[Math.floor(i * r.rows.length / bars)]?.[metric];
           if (n === undefined) continue;
           c.fillStyle = accent;
           const bh = 8 + (plotH - 16) * n / max;
@@ -223,7 +265,7 @@ export class Review {
     });
   }
 
-  async download(type: 'fit' | 'tcx' | 'png' | 'json', share = false) {
+  async download(type: 'route-tcx' | 'gpx' | 'virtual' | 'fit' | 'tcx' | 'png' | 'json', share = false) {
     this.message.set('');
     try {
       const r = this.ride();
@@ -233,10 +275,11 @@ export class Review {
       }
       const blob = type === 'png' ? await new Promise<Blob>((resolve,reject) =>
         this.canvas().nativeElement.toBlob(b => b ? resolve(b) : reject(), 'image/png')) :
-        type === 'fit' ? new Blob([fit(r)], { type: 'application/octet-stream' }) :
-        type === 'tcx' ? new Blob([tcx(r)], { type: 'application/xml' }) :
+        type === 'fit' || type === 'virtual' ? new Blob([fit(r, type === 'virtual' ? 'virtual' : 'indoor')], { type: 'application/octet-stream' }) :
+        type === 'gpx' ? new Blob([routeGpx(r)], { type: 'application/gpx+xml' }) :
+        type === 'tcx' || type === 'route-tcx' ? new Blob([tcx(r, type === 'route-tcx' ? 'virtual' : 'indoor')], { type: 'application/xml' }) :
         new Blob([JSON.stringify(r)], {type:'application/json'});
-      await deliver(blob,'RideOS-' + r.mode + '-' + r.id.slice(0,8) + '.' + type, share);
+      await deliver(blob,'RideOS-' + r.mode + '-' + r.id.slice(0,8) + (type === 'virtual' ? '-virtual.fit' : type === 'route-tcx' ? '-route.tcx' : '.' + type), share);
     } catch { this.message.set('Could not save or share. Try again.'); }
   }
 }

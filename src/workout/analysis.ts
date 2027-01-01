@@ -1,4 +1,5 @@
 export interface SampleRow {
+  readonly offset?: number;
   readonly watts?: number;
   readonly hr?: number;
   readonly cadence?: number;
@@ -42,18 +43,20 @@ const ZONE_META = [
 /** Best rolling power for a single window (excludes undefined, preserves measured 0). */
 function peakWindow(rows: readonly SampleRow[], windowSeconds: number): number | null {
   if (rows.length < windowSeconds || windowSeconds <= 0) return null;
-  const minValid = Math.ceil(windowSeconds * 0.9);
+  let continuousFrom = 0;
   let sum = 0;
   let count = 0;
   let best: number | null = null;
   for (let i = 0; i < rows.length; i++) {
+    const now = rows[i].offset, prior = rows[i - 1]?.offset;
+    if (now !== undefined && prior !== undefined && now - prior !== 1000) continuousFrom = i;
     const add = rows[i].watts;
     if (add !== undefined) { sum += add; count++; }
     if (i >= windowSeconds) {
       const drop = rows[i - windowSeconds].watts;
       if (drop !== undefined) { sum -= drop; count--; }
     }
-    if (i >= windowSeconds - 1 && count >= minValid) {
+    if (i - continuousFrom >= windowSeconds - 1 && count === windowSeconds) {
       const avg = sum / count;
       if (best === null || avg > best) best = avg;
     }

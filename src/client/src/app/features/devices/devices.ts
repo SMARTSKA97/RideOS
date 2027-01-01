@@ -5,7 +5,7 @@ import { Settings } from '../../core/settings';
 import { TrainerPreferences } from '../../core/trainer-preferences';
 import { TrainerControl } from './trainer-control';
 import { Subject } from 'rxjs';
-import { resolveSource, metricState, validReading, Decoder, ready, services as sensorServices, type Metric, type Mode, type Sensor, type Values } from '@workout/sensors';
+import { resolveSource, metricState, validReading, Decoder, ready, services as sensorServices, type NotificationMetadata, type Metric, type Mode, type Sensor, type Values } from '@workout/sensors';
 import {
   BLE_UUIDS,
   classifyAdvertisement,
@@ -143,7 +143,7 @@ export class Devices implements OnDestroy {
   readonly connectionErrors = signal<string[]>([]);
   readonly diagnosticLog = signal<string[]>([]);
   readonly wheel = computed(() => this.settings.value().wheelMm);
-  readonly packets = new Subject<{ at: number; source: string; values: Values }>();
+  readonly packets = new Subject<NotificationMetadata & { at: number; parsedAt: number; source: string; values: Values }>();
 
   private nextSource = 0;
   private scanTimer?: ReturnType<typeof setTimeout>;
@@ -399,7 +399,7 @@ export class Devices implements OnDestroy {
     }
   }
 
-  private emitTelemetry(id: string, sourceLabel: string, at: number, values: Values) {
+  private emitTelemetry(id: string, sourceLabel: string, at: number, values: Values, metadata: NotificationMetadata) {
     const source = this.sources().find(s => s.id === id);
     if (!source || !Object.keys(values).length) return;
 
@@ -427,7 +427,8 @@ export class Devices implements OnDestroy {
       if (accepted[m] !== undefined && this.selected()[m] === id) readings[m] = accepted[m];
     }
     if (Object.keys(readings).length) {
-      this.packets.next({ at, source: sourceLabel, values: readings });
+      const { nativeReceivedAt, deviceEventCount, deviceElapsedTicks, page } = metadata;
+      this.packets.next({ nativeReceivedAt, deviceEventCount, deviceElapsedTicks, page, at, parsedAt: performance.now(), source: sourceLabel, values: readings });
     }
   }
 
@@ -516,7 +517,7 @@ export class Devices implements OnDestroy {
         await BleClient.startNotifications(id, serviceUuid, charUuid, data => {
           const at = performance.now();
           const values = decoder.read(type, data, at, this.wheel());
-          this.emitTelemetry(id, `${type}-${number}`, at, values);
+          this.emitTelemetry(id, `${type}-${number}`, at, values, data as DataView & NotificationMetadata);
         });
         subs.add(key);
       };
@@ -528,7 +529,7 @@ export class Devices implements OnDestroy {
 
         // Inspect control adapter (FTMS, FE-C BLE, or ReadOnly fallback).
         const inspected = await this.control.inspect(id, discovered, reading => {
-          this.emitTelemetry(id, `fec-${number}`, reading.at, reading.values);
+          this.emitTelemetry(id, `fec-${number}`, reading.at, reading.values, reading);
         }, isReconnect);
         const hasControl = inspected.capabilities.ergControl ||
           inspected.capabilities.resistanceControl ||

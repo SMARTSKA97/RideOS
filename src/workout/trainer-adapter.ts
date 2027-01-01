@@ -24,7 +24,7 @@ import {
   type FecManufacturerInfo,
   type FecProductInfo
 } from './fec-ble.ts';
-import type { Values } from './sensors.ts';
+import type { NotificationMetadata, Values } from './sensors.ts';
 import type { TrainerControlMode, TrainerTarget } from './trainer/control-state.ts';
 import {
   CommandTracker,
@@ -42,7 +42,7 @@ export interface BleTransport {
   stopNotifications(deviceId: string, service: string, characteristic: string): Promise<void>;
 }
 
-export interface TelemetryReading {
+export interface TelemetryReading extends NotificationMetadata {
   at: number;
   source: ProtocolKind;
   values: Values;
@@ -72,6 +72,7 @@ export interface TrainerAdapterMetadata {
 export interface RouteMass { riderKg: number; bikeKg: number }
 
 export interface TrainerAdapterOptions {
+  flatRolling?: number;
   confirmationPolicy?: 'strict' | 'allow-unconfirmed';
   acknowledgementTimeoutMs?: number;
   maxStepWatts?: number;
@@ -447,7 +448,8 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
         status: 'accepted',
         at: this.now()
       }, gen);
-      if (done) this.callbacks.onCommandEvent?.(done);
+      if (done?.status !== 'accepted') throw new Error('Trainer acknowledgement timeout or mismatch');
+      this.callbacks.onCommandEvent?.(done);
       this.currentTarget = { mode: 'erg', requested: watts, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `${raw} W`;
       this.lastCommandStatus = `ERG ${applied} · Accepted`;
@@ -498,7 +500,8 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
     try {
       const ack = await this.sendControlPoint(bytes);
       const done = this.tracker.handleResponse({ commandCode: bytes[0], status: 'accepted', at: this.now() }, gen);
-      if (done) this.callbacks.onCommandEvent?.(done);
+      if (done?.status !== 'accepted') throw new Error('Trainer acknowledgement timeout or mismatch');
+      this.callbacks.onCommandEvent?.(done);
       this.currentTarget = { mode: 'resistance', requested: value, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `Level ${raw / 10}`;
       this.lastCommandStatus = `Resistance ${applied} · Accepted`;
@@ -548,7 +551,8 @@ export class FtmsTrainerAdapter implements TrainerAdapter {
     try {
       const ack = await this.sendControlPoint(bytes);
       const done = this.tracker.handleResponse({ commandCode: bytes[0], status: 'accepted', at: this.now() }, gen);
-      if (done) this.callbacks.onCommandEvent?.(done);
+      if (done?.status !== 'accepted') throw new Error('Trainer acknowledgement timeout or mismatch');
+      this.callbacks.onCommandEvent?.(done);
       this.currentTarget = { mode: 'gradient', requested: gradeRawHundredths, sent: raw, acknowledged: raw, timestamp: this.now() };
       const applied = `${raw / 100}%`;
       this.lastCommandStatus = `Grade ${applied} · Accepted`;
@@ -618,6 +622,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
   private subscribed = false;
   private currentTarget?: TrainerTarget;
   private nextGradeReadback = 0;
+  private readback?: { target: number; until: number; generation: number };
   private expectedMass?: Uint8Array;
   private readonly lastAckSeqByCmd = new Map<number, number>();
   private readonly tracker = new CommandTracker();
@@ -740,12 +745,12 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
   }
 
   handleNotification(data: DataView): void {
+    const at = this.now();
     const decoded = decodeFecFrame(data);
     if (!decoded.ok) {
       this.callbacks.onDiagnosticsEvent?.(`FE-C frame ignored: ${decoded.reason}`);
       return;
     }
-    const at = this.now();
     this.lastPacketAt = at;
     const payload = decoded.frame.payload;
     const page = payload[0];
@@ -764,6 +769,12 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
     if (page === FEC_PAGE.TRACK_RESISTANCE) {
       const raw = payload[5] | (payload[6] << 8);
+      const readback = this.readback;
+      if (readback && readback.generation === this.generation && at <= readback.until && raw <= 40000) {
+        this.readback = undefined;
+        const matched = raw === Math.round(20000 + readback.target * 100);
+        this.callbacks.onDiagnosticsEvent?.(matched ? 'FE-C grade readback matched' : 'FE-C grade readback differs');
+      }
       if (raw <= 40000) this.callbacks.onDiagnosticsEvent?.('FE-C reported grade ' + ((raw-20000)/100).toFixed(2) + '%');
       return;
     }
@@ -802,7 +813,10 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
 
     const values = fecPageToValues(parsed);
     if (Object.keys(values).length) {
-      this.telemetryHandler?.({ at, source: 'fec-ble', values });
+      this.telemetryHandler?.({ at, source: 'fec-ble', values, page,
+        nativeReceivedAt: (data as DataView & NotificationMetadata).nativeReceivedAt,
+        deviceEventCount: page === 25 ? payload[1] : undefined,
+        deviceElapsedTicks: page === 16 ? payload[2] : undefined });
     }
   }
 
@@ -884,7 +898,11 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
               };
             });
           }
-          await this.writeRaw(frame);
+          try {
+            await this.writeRaw(frame);
+          } catch (cause) {
+            throw new Error('BLE write failed', { cause });
+          }
           // Keep this readback inside the serialized write. Enqueuing another
           // writeFrame here would wait on this command's own completion.
           if (expectStatus && !finished && gen === this.generation) {
@@ -933,6 +951,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
     }
 
     const gen = this.generation;
+    if (pageCode === FEC_PAGE.TRACK_RESISTANCE) this.readback = undefined;
     const timeoutMs = this.confirmationWindow(pageCode);
     const pending = this.tracker.begin({
       protocol: 'fec-ble',
@@ -954,6 +973,9 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
       }
 
       const respondedAt = this.now();
+      if (this.tracker.activePending?.record.id !== pending.id) {
+        return { ok: false, mode, requested, sent, status: 'cancelled', commandId: pending.id };
+      }
       if (ack && ack.status === 'pass') {
         const done = this.tracker.handleResponse({
           commandCode: pageCode,
@@ -961,7 +983,8 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
           status: 'accepted',
           at: respondedAt
         }, gen);
-        if (done) this.callbacks.onCommandEvent?.(done);
+        if (done?.status !== 'accepted') throw new Error('FE-C acknowledgement timeout or mismatch');
+        this.callbacks.onCommandEvent?.(done);
         this.currentTarget = { mode, requested, sent, acknowledged: sent, timestamp: respondedAt };
         this.lastCommandStatus = `${appliedLabel} · ${commandStatusLabel('accepted')}`;
         return {
@@ -981,6 +1004,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
       // Page 51 readback is evidence of the setting only, never a Page 71 ACK.
       if (pageCode === FEC_PAGE.TRACK_RESISTANCE && respondedAt >= this.nextGradeReadback) {
         this.nextGradeReadback = respondedAt + 10000;
+        this.readback = { target: sent, until: respondedAt + 2000, generation: gen };
         this.callbacks.onDiagnosticsEvent?.('FE-C grade readback requested');
         void this.writeFrame(encodeRequestDataPage(FEC_PAGE.TRACK_RESISTANCE))
           .catch(() => this.callbacks.onDiagnosticsEvent?.('FE-C grade readback unavailable'));
@@ -1002,7 +1026,18 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
         commandId: pending.id
       };
     } catch (err) {
+      if (gen !== this.generation || this.tracker.activePending?.record.id !== pending.id)
+        return { ok: false, mode, requested, sent, status: 'cancelled', commandId: pending.id };
       const error = err instanceof Error ? err.message : 'FE-C command failed';
+      if (error === 'BLE write failed') {
+        const failed = this.tracker.writeFailed(pending.id, this.now(), error);
+        if (failed) this.callbacks.onCommandEvent?.(failed);
+        this.active = false;
+        this.currentTarget = undefined;
+        this.lastCommandStatus = error;
+        this.callbacks.onControlInterrupted?.(error);
+        return { ok: false, mode, requested, status: 'write-failed', error, commandId: pending.id };
+      }
       const isTimeout = /timeout/i.test(error);
       const isUnsupported = /not-supported/i.test(error);
       const done = isTimeout
@@ -1031,7 +1066,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
   }
 
   async acquireControl(routeMass?: RouteMass): Promise<boolean> {
-    if (!this.writeChar || (!this.caps.ergControl && !this.caps.resistanceControl && !this.caps.gradientSimulation)) {
+    if (!this.subscribed || !this.writeChar || (!this.caps.ergControl && !this.caps.resistanceControl && !this.caps.gradientSimulation)) {
       this.lastCommandStatus = 'No writable FE-C control';
       return false;
     }
@@ -1140,7 +1175,7 @@ export class FecBleTrainerAdapter implements TrainerAdapter {
         this.tracker.recordUnchanged({ protocol: 'fec-ble', mode: 'gradient', value: clampedPct, now: this.now() });
         return { ok: true, raw: Math.round(clampedPct * 100), mode: 'gradient', requested: gradePct, sent: clampedPct, applied: `${clampedPct}%`, status: 'unchanged' };
       }
-      const frame = encodeTrackResistance(clampedPct);
+      const frame = encodeTrackResistance(clampedPct, clampedPct === 0 ? this.options.flatRolling : undefined);
       const res = await this.dispatchCommand('gradient', gradePct, clampedPct, `${clampedPct}%`, FEC_PAGE.TRACK_RESISTANCE, frame);
       return { ...res, raw: Math.round(clampedPct * 100) };
     } catch (err) {

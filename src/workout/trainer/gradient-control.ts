@@ -100,9 +100,12 @@ export class GradientController {
       }
     }
 
+    if (this.lastTrainerGrade !== undefined && this.lastTrainerGrade * nextTrainer < 0 && minPct <= 0 && maxPct >= 0)
+      nextTrainer = 0;
     const rounded = Math.round(nextTrainer * 100) / 100;
     const shouldSend =
       this.lastTrainerGrade === undefined ||
+      (rounded === 0 && this.lastTrainerGrade !== 0) ||
       Math.abs(rounded - this.lastTrainerGrade) >= this.config.deadbandPct;
 
     if (shouldSend) {

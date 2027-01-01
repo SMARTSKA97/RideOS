@@ -166,6 +166,9 @@ test('CommandTracker matches valid acknowledgement and computes latency', () => 
   // Wrong command code ignored
   assert.equal(tracker.handleResponse({ commandCode: FEC_PAGE.BASIC_RESISTANCE, status: 'accepted', at: 1100 }, 1), null);
   // Wrong sequence number ignored
+  for (const [sequenceNumber, at] of [[undefined,1150],[7,999],[7,100000]]) {
+    assert.equal(tracker.handleResponse({ commandCode:FEC_PAGE.TARGET_POWER, sequenceNumber, status:'accepted', at },1),null);
+  }
   assert.equal(tracker.handleResponse({ commandCode: FEC_PAGE.TARGET_POWER, sequenceNumber: 6, status: 'accepted', at: 1150 }, 1), null);
   // Pending status ignored
   assert.equal(tracker.handleResponse({ commandCode: FEC_PAGE.TARGET_POWER, sequenceNumber: 7, status: 'pending', at: 1160 }, 1), null);
@@ -434,6 +437,8 @@ test('GradientController scales hill difficulty, smooths, limits rate and respec
 
   // Downhill clamp beyond trainer minimum (-2%)
   gc.configure({ maxRatePctPerSec: 10 });
+  const neutral = gc.update(-10, { min: -200, max: 1000, step: 10 }, 1);
+  assert.equal(neutral.trainerGradePct, 0);
   const down = gc.update(-10, { min: -200, max: 1000, step: 10 }, 1);
   assert.equal(down.trainerGradePct, -2);
   assert.equal(down.downhillLimited, true);
@@ -887,4 +892,31 @@ test('silent FE-C grade readback is rate limited and separate from acceptance', 
   assert.equal(requests,2);
   assert.ok(events.includes('FE-C reported grade 1.00%'));
   assert.ok(events.some(e=>e.includes('33 ff ff ff ff 84 4e ff')));
+});
+
+test('FE-C control requires a subscribed channel and separates write failures from rejection', async () => {
+  const transport = createFakeTransport({failWrite:true});
+  const adapter = new FecBleTrainerAdapter(transport, 'fixture', FEC_SERVICES);
+  await adapter.discoverCapabilities();
+  assert.equal(await adapter.acquireControl(),false);
+  await adapter.subscribeTelemetry(()=>{});
+  assert.equal(await adapter.acquireControl(),true);
+  const result = await adapter.setSimulationGrade(100);
+  assert.equal(result.status,'write-failed');
+  assert.equal(result.acknowledged,undefined);
+  assert.equal(adapter.commandHistory.at(-1).status,'write-failed');
+});
+
+test('FE-C power counter rollover keeps both measurements including zero', async () => {
+  const transport = createFakeTransport();
+  const adapter = new FecBleTrainerAdapter(transport, 'fixture', FEC_SERVICES);
+  await adapter.discoverCapabilities();
+  const packets = [];
+  await adapter.subscribeTelemetry(p => packets.push(p));
+  for(const [count, watts] of [[255,150],[0,0]]) {
+    const data = dv(encodeFecFrame([25,count,80,0,0,watts,0,0],5,0x4e));
+    data.nativeReceivedAt = 1000 + packets.length * 250;
+    adapter.handleNotification(data);
+  }
+  assert.deepEqual(packets.map(p => [p.deviceEventCount,p.values.watts,p.nativeReceivedAt]),[[255,150,1000],[0,0,1250]]);
 });

@@ -9,10 +9,11 @@ public sealed record StravaOptions(string ClientId, string ClientSecret, string 
 
 public sealed class StravaUpload(HttpClient client, StravaOptions options) : IStravaUpload
 {
+    private sealed record Detail(long Id, bool? Trainer, [property: JsonPropertyName("sport_type")] string? SportType);
     private sealed record Grant([property: JsonPropertyName("access_token")] string? Token);
     private sealed record Upload(long Id, string? Error, [property: JsonPropertyName("activity_id")] long? Activity);
 
-    public async Task<long?> UploadAsync(Guid rideId, string code, byte[] fit, CancellationToken cancellationToken)
+    public async Task<StravaResult?> UploadAsync(Guid rideId, string code, byte[] fit, CancellationToken cancellationToken)
     {
         using var fields = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -47,6 +48,23 @@ public sealed class StravaUpload(HttpClient client, StravaOptions options) : ISt
             await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
             current = await Send(new(HttpMethod.Get, $"api/v3/uploads/{current.Id}"));
         }
-        return current.Activity is > 0 ? current.Activity : null;
+        if (current.Activity is not > 0) return null;
+        var id = current.Activity.Value;
+        // Once processing succeeds, a failed read must never invite a duplicate upload.
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"api/v3/activities/{id}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode &&
+                await response.Content.ReadFromJsonAsync<Detail>(cancellationToken) is { } detail && detail.Id == id)
+                return new(id, detail.SportType == "VirtualRide" ? true : detail.Trainer);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            return new(id, null);
+        }
+        return new(id, null);
     }
 }

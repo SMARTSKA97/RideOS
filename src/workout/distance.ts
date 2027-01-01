@@ -35,17 +35,21 @@ export class RouteDistance extends Distance {
 }
 
 export function routeStopped(speed?: number, cadence?: number, watts?: number) {
-  return speed !== undefined && speed <= .1 && (cadence ?? 0) <= 5 && (watts ?? 0) <= 0;
+  return speed !== undefined && speed < .5 / 3.6 && cadence !== undefined && cadence < 5 && watts !== undefined && watts < 5;
 }
 
 /**
- * Road motion driven only by consecutive power observations from one source.
+ * Road motion driven by timestamped power and bounded passive coasting.
  * Inputs use kg, watts, percent slope and active milliseconds. The wheel
  * channel is deliberately independent of this virtual speed estimate.
  */
 export class PowerMotion {
   private last?: { at: number; watts: number; source: string };
+  rolling = .004;
+  airDensity = 1.225;
   private velocity = 0;
+  private cursor = 0;
+  gap(at: number) { return this.last ? Math.max(0, at - this.last.at) : undefined; }
   private started = false;
   get speed() { return this.last ? this.velocity : undefined; }
 
@@ -63,30 +67,39 @@ export class PowerMotion {
       return 0;
     }
     const prior = this.last;
-    if (prior && at < prior.at) return 0;
-    this.last = { at, watts, source };
-    if (!prior || prior.source !== source || at - prior.at > 2000) {
-      this.velocity = 0;
-      this.started = watts > 0;
-      return 0;
+    if (prior && at < this.cursor) return 0;
+    if (!prior || prior.source !== source) {
+      this.reset();
+      this.cursor = at;
     }
-    if (at === prior.at) return 0;
-    const seconds = (at - prior.at) / 1000;
+    const meters = this.advance(at, grade, riderKg, bikeKg, speedLimit, dragArea);
+    this.last = { at, watts, source };
+    this.started ||= watts > 0;
+    this.cursor = at;
+    return meters;
+  }
+
+  // Active clock and packet callbacks share a cursor. Never integrate a span twice.
+  advance(at: number, grade: number, riderKg: number, bikeKg: number, speedLimit = Infinity, dragArea = .32) {
+    const prior = this.last;
+    if (!prior || !Number.isFinite(at) || at <= this.cursor) return 0;
+    const end = Math.min(at, prior.at + 10000);
+    if (!Number.isFinite(end) || end <= this.cursor) return 0;
     const mass = riderKg + bikeKg;
     const slope = grade / 100;
-    const gravityAndRolling = 9.80665 * (slope + .004) / Math.hypot(1, slope);
-    const steps = Math.ceil(seconds / .05);
-    const dt = seconds / steps;
+    const gravityAndRolling = 9.80665 * (slope + this.rolling) / Math.hypot(1, slope);
     let meters = 0;
-    for (let i = 0; i < steps; i++) {
-      const power = prior.watts + (watts - prior.watts) * (i + .5) / steps;
-      if (power > 0) this.started = true;
+    while (this.cursor < end) {
+      const power = this.cursor < prior.at + 2000 ? prior.watts : 0;
+      const next = Math.min(end, this.cursor + 50, power ? prior.at + 2000 : Infinity);
+      const dt = (next - this.cursor) / 1000;
+      this.cursor = next;
       if (!this.started) continue;
       const v = this.velocity;
       // Solve v' = coast + P dt / (mass v') for the positive root.
       // Avoid alternating drive spikes and stalls near walking speed.
       const effectiveMass = mass + 1.5; // rotating wheel inertia, kg
-      const drag = .5 * 1.225 * dragArea * v * v;
+      const drag = .5 * this.airDensity * dragArea * v * v;
       const coast = v - dt * (drag + mass * gravityAndRolling) / effectiveMass;
       const energy = .97 * power * dt / effectiveMass;
       const driven = (coast + Math.sqrt(coast * coast + 4 * energy)) / 2;

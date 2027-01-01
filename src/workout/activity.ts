@@ -1,3 +1,5 @@
+import { SecondAverage } from './second-average.ts';
+import type { Route } from './course';
 import type { Block, FtpProtocol } from './ride';
 import type { Metric, Mode, Packet, Values } from './sensors';
 import type { TrainerReportMetrics } from './trainer/trainer-analysis';
@@ -16,6 +18,15 @@ export interface TrainerDiagnosticsSnapshot {
 export type Second = Values & {
   offset: number;
   meters?: number;
+  peakWatts?: number;
+  ascentM?: number;
+  descentM?: number;
+  motionEstimated?: boolean;
+  telemetryGapMs?: number;
+  requestedGradePct?: number;
+  transmittedGradePct?: number;
+  confirmedGradePct?: number;
+  controlStatus?: string;
   virtualSpeedMs?: number;
   grade?: number;
   level?: number;
@@ -26,11 +37,21 @@ export type Second = Values & {
   block: number;
 };
 export interface Activity {
+  ftpW?: number;
+  ftpVerified?: boolean;
+  originalProfile?: Route;
+  routeProfile?: Route;
+  loopMode?: 'manual' | 'continuous' | 'target';
+  targetLoops?: number;
+  trainerDifficultyPct?: number;
+  efficiencyPct?: number;
+  physics?: { version: 2; riderKg: number; bikeKg: number; dragArea: number; rolling?: number; airDensity?: number };
   title?: string;
   style?: 'Workout' | 'Free' | 'Route';
   complete?: boolean;
   laps?: number;
   routeMeters?: number;
+  elevationSource?: 'original' | 'corrected' | 'trusted' | 'terrain';
   routeMotion?: 'power' | 'wheel';
   elevationGainM?: number;
   ftpTest?: FtpProtocol;
@@ -42,14 +63,22 @@ export interface Activity {
   blocks: readonly Block[];
   rows: Second[];
   packets: Packet[];
-  events: { offset: number; active: number; running: boolean }[];
+  events: { offset: number; active: number; running: boolean; reason?: 'manual' | 'stationary' | 'sensor-loss' | 'safety' | 'lap-boundary' | 'application-suspended' }[];
 }
 
 // Merge each selected metric independently. No interpolation across silent seconds.
 export function project(packets: Packet[], rows: Second[]) {
+  const averages = { watts: new SecondAverage(), cadence: new SecondAverage(), hr: new SecondAverage() };
   for (const p of packets) {
     const row = rows[Math.floor(p.activeMs / 1000)];
-    if (row) Object.assign(row, p.values);
+    if (!row) continue;
+    if (p.values.speed !== undefined) row.speed = p.values.speed;
+    for (const key of ['watts', 'cadence', 'hr'] as const) {
+      const value = p.values[key];
+      if (value === undefined) continue;
+      row[key] = averages[key].add(p.activeMs, value);
+      if (key === 'watts') row.peakWatts = Math.max(row.peakWatts ?? 0, value);
+    }
   }
 }
 
@@ -61,7 +90,7 @@ export function analyse(rows: Second[]) {
       if (n === undefined) continue;
       sum += n;
       count++;
-      peak = Math.max(peak, n);
+      peak = Math.max(peak, key === 'watts' ? row.peakWatts ?? n : n);
     }
     return { average: count ? Math.round(sum / count) : null, peak: count ? Math.round(peak) : null, sum, count };
   }

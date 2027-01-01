@@ -1,21 +1,35 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "notes": [
-    "Android builds now have increasing build numbers. RideOS Test uses a dedicated release signing certificate on Android 9 and newer.",
-    "On Android, link the RideOS folder in Profile → Backup to keep rides, routes, trainer files and rotating backups in internal storage.",
-    "Ride graded routes with power-based speed, gravity, coasting and cornering. Set rider weight, bike weight and posture in Profile.",
-    "Follow the road, route map, upcoming bends, climb progress and elevation alongside power zones and watts per kilogram.",
-    "Set gradient toughness in Settings. During FE-C simulation, compare the target with the last slope sent and open Controls for trainer feedback.",
-    "Review your ride and upload to Strava from the summary when the server is configured.",
-    "Find routes, workouts, calendar and training trends from the redesigned Home screen."
+    "Replay new power routes offline and inspect Android packet timing in ride review.",
+    "Choose trusted or terrain-provider elevation files and adjust virtual road conditions in Settings.",
+    "Choose continuous, target or manual loops and compare imported and corrected elevation before riding.",
+    "Review timing, estimated energy, FTP and sensor coverage. New rides save the FTP used.",
+    "Indoor FIT and TCX omit GPS. Choose TCX with route, virtual FIT or untimed GPX to include route coordinates."
   ],
   "fixes": [
-    "Reduce false climbs and descents on noisy elevation tracks.",
-    "Keep the route moving while coasting downhill with measured zero power.",
-    "Shorten the wait for silent FE-C slope commands and prepare for uphill transitions while approaching the end of a descent.",
-    "Request FE-C command status and verify returned targets. Separate unconfirmed commands from reported grades in diagnostics. Physical D900 verification is pending."
+    "Use simulated route speed in exports and keep momentum through brief power gaps.",
+    "Check Strava classification after direct uploads when read access is available.",
+    "Reject late trainer acknowledgements. D900 resistance and Android background recording still need physical tests."
   ],
   "history": [
+    {
+      "version": "1.5.0",
+      "title": "Power-based route simulation",
+      "notes": [
+        "Android builds now have increasing build numbers. RideOS Test uses a dedicated release signing certificate on Android 9 and newer.",
+        "On Android, link the RideOS folder in Profile → Backup to keep rides, routes, trainer files and rotating backups in internal storage.",
+        "Ride graded routes with power-based speed, gravity, coasting and cornering. Set rider weight, bike weight and posture in Profile.",
+        "Follow the road, route map, upcoming bends, climb progress and elevation alongside power zones and watts per kilogram.",
+        "Set gradient toughness in Settings. During FE-C simulation, compare the target with the last slope sent and open Controls for trainer feedback.",
+        "Review your ride and upload to Strava from the summary when the server is configured.",
+        "Find routes, workouts, calendar and training trends from the redesigned Home screen.",
+        "Reduce false climbs and descents on noisy elevation tracks.",
+        "Keep the route moving while coasting downhill with measured zero power.",
+        "Shorten the wait for silent FE-C slope commands and prepare for uphill transitions while approaching the end of a descent.",
+        "Request FE-C command status and verify returned targets. Separate unconfirmed commands from reported grades in diagnostics. Physical D900 verification is pending."
+      ]
+    },
     {
       "version": "1.3.0",
       "title": "Smart trainer control and calibration",
@@ -59,8 +73,8 @@
     }
   ],
   "roadmap": {
-    "Now": "1.5.0 · Power-based route simulation, climb guidance, the new ride dashboard, FE-C feedback and optional Strava uploads.",
-    "Next": "1.5.1 · Check the signed Test upgrade on a device, verify Android folder access and restore on hardware, slope response and weight settings on the D900, test live Strava uploads and improve recording and recovery.",
+    "Now": "1.6.0 - Reproducible power simulation, elevation quality, indoor exports, optional TCX route maps and sensor diagnostics.",
+    "Next": "Verify D900 command effects, Android timing, real ride replay, restore and live upload classification before distribution.",
     "Later": "PostgreSQL synchronization, device linking and Intervals.icu automatic delivery.",
     "Exploring": "Native Android background recording, advanced workout builder and virtual climbing challenges."
   }

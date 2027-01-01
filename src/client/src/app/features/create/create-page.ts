@@ -7,7 +7,7 @@ import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
 import { importWorkout } from '../workouts/import';
 import { parseRoute } from '../workouts/route';
-import { course, ridingProfile, reverseRoute, separation, trimRoute, type Point, type Route } from '@workout/course';
+import { course, withElevation, routeQuality, ridingProfile, reverseRoute, separation, trimRoute, type Point, type Route } from '@workout/course';
 import { blocksFromFitSteps, type FitWorkoutStep } from '@workout/fit-workout';
 import { workoutDifficulty, workoutMetrics } from '@workout/metrics';
 import { defaults, schedule, type Block, type Workout } from '@workout/ride';
@@ -37,9 +37,41 @@ export class CreatePage {
   readonly importedWorkout = signal<Workout | null>(null);
   readonly importedName = signal('');
   readonly routeDraft = signal<Route | null>(null);
+  readonly original = signal(false);
+  readonly alternate = signal<{ route: Route; kind: 'terrain' | 'trusted'; base: Route } | null>(null);
+  readonly selected = computed(() => {
+    const data = this.alternate();
+    return data && data.base === this.routeDraft() ? data : null;
+  });
+  async useProfile(file: File | undefined, kind: 'terrain' | 'trusted') {
+    const base = this.routeDraft();
+    if (!base || !file) return;
+    this.error.set('');
+    try {
+      if (file.size > 10000000) throw Error('Select a profile under 10 MB.');
+      const route = withElevation(base, parseRoute(await file.text()));
+      this.alternate.set({ base, route, kind });
+    } catch (e) { this.error.set(e instanceof Error ? e.message : 'Invalid profile.'); }
+  }
+  previewSaved(route: Route, name: string) {
+    this.routeDraft.set(route);
+    this.routeOriginal.set(route);
+    this.routeName.set(name);
+    this.trimStartPct.set(0);
+    this.trimEndPct.set(100);
+    this.alternate.set(null);
+  }
+  readonly quality = computed(() => {
+    const draft = this.routeDraft();
+    if (!draft) return null;
+    const corrected = ridingProfile(draft);
+    return { raw: draft.ascent, corrected: corrected.ascent, rawStats: routeQuality(draft), stats: routeQuality(this.routePreview()!),
+      warning: draft.ascent !== null && Math.abs(this.routePreview()!.ascent! - draft.ascent) > Math.max(1, draft.ascent * .2) };
+  });
   readonly routePreview = computed(() => {
     const draft = this.routeDraft();
-    return draft && ridingProfile(draft);
+    if (this.selected()) return this.selected()!.route;
+    return draft && !this.original() ? ridingProfile(draft) : draft;
   });
   readonly routeOriginal = signal<Route | null>(null);
   readonly trimStartPct = signal(0);
@@ -214,8 +246,12 @@ export class CreatePage {
     if (!r) return;
     this.session.reset();
     this.session.course.style.set('Route');
-    this.session.course.route.set(ridingProfile(r));
-    this.session.control.enabled.set(this.simulateRoute(r));
+    const chosen = r === this.routeDraft() ? this.selected() : null;
+    const profile = chosen?.route ?? (this.original() ? r : ridingProfile(r));
+    this.session.course.elevationSource = chosen?.kind ?? (this.original() ? 'original' : 'corrected');
+    this.session.course.originalProfile = profile !== r ? r : undefined;
+    this.session.course.route.set(profile);
+    this.session.control.enabled.set(this.simulateRoute(profile));
     this.session.workoutTitle.set(title || this.routeName() || 'Route ride');
     this.nav.go('ride');
     void this.session.toggle();

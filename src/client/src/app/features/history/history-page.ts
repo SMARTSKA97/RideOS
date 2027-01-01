@@ -3,6 +3,8 @@ import { RideStore, addDays, localDateKey } from '../../core/store';
 import { Navigation } from '../../core/navigation';
 import { RideSession } from '../workouts/ride/ride-session';
 import { Review } from '../review/review';
+import { activityFtp } from '@workout/ftp-history';
+import { activityRows } from '@workout/export-normalizer';
 import { analyse, type Activity } from '@workout/activity';
 import { personalRecords, trainingSummary } from '@workout/analysis';
 import { computeFitness } from '@workout/fitness';
@@ -43,13 +45,15 @@ export class HistoryPage {
   ));
 
   readonly fitness = computed(() => {
-    const ftp = Math.max(30, this.settings.value().ftp);
+    const prefs = this.settings.value();
     const loads = this.store.history()
       .filter(r => r.mode !== 'Simulator' && r.rows.length > 0)
       .map(r => {
+        const ftp = activityFtp(r, prefs.ftpHistory, prefs.ftp);
+        const seconds = r.rows.filter(row => row.watts !== undefined).length;
         const np = normalizedPower(r.rows.map(row => row.watts)) ?? 0;
         const intensity = np / ftp;
-        const tss = Math.round((r.rows.length * np * intensity) / (ftp * 3600) * 100);
+        const tss = Math.round((seconds * np * intensity) / (ftp * 3600) * 100);
         return { date: localDateKey(r.start), tss };
       });
     return computeFitness(loads, 42);
@@ -82,9 +86,9 @@ export class HistoryPage {
   });
 
   summary(ride: Activity) {
-    const s = analyse(ride.rows);
+    const s = analyse(activityRows(ride));
     return {
-      ...s,
+      ...s, distance: ride.routeMeters ?? s.distance,
       seconds: ride.rows.length,
       date: new Date(ride.start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
     };

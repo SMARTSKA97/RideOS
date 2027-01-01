@@ -79,7 +79,7 @@ test('faults preserve missing vs zero, source times and rejected targets', () =>
 
 import { Decoder as SensorDecoder, ready } from '../src/workout/sensors.ts';
 import { analyse, project } from '../src/workout/activity.ts';
-import { fit, tcx } from '../src/workout/formats.ts';
+import { fit, tcx, routeGpx } from '../src/workout/formats.ts';
 import { Decoder as FitDecoder, Stream } from '../src/client/node_modules/@garmin/fitsdk/src/index.js';
 
 const view = (...bytes) => new DataView(Uint8Array.from(bytes).buffer);
@@ -125,6 +125,7 @@ test('packet order, pause offsets, missing readings, score and export interopera
   assert.equal(stats.distance,5);
   const ride = {mode:'Classic',start:Date.UTC(2026,0,1),rows,packets,
     events:[{offset:0,running:true},{offset:5000,running:false},{offset:7000,running:true},{offset:12000,running:false}]};
+  assert.throws(() => routeGpx(ride), /No route coordinates/);
   const xml = tcx(ride);
   assert.equal(xml.match(/<Trackpoint>/g).length,10);
   assert.equal(xml.match(/<HeartRateBpm>/g).length,1);
@@ -636,7 +637,7 @@ test('0.26.0 ascentBetween computes positive climb across partial routes, descen
 
 import { positionAt } from '../src/workout/course.ts';
 
-test('0.27.0 Strava-compatible GPS & altitude export round-trips in TCX and FIT', async () => {
+test('indoor TCX altitude and opt-in virtual FIT coordinates round-trip', async () => {
   const rt = course([
     { distance: 0, elevation: 100, lat: 12.9716, lon: 77.5946 },
     { distance: 100, elevation: 118, lat: 12.9725, lon: 77.5955 }
@@ -661,11 +662,14 @@ test('0.27.0 Strava-compatible GPS & altitude export round-trips in TCX and FIT'
   };
 
   const tcxXml = tcx(ride);
-  assert.ok(tcxXml.includes('<LatitudeDegrees>12.971600</LatitudeDegrees>'));
-  assert.ok(tcxXml.includes('<LongitudeDegrees>77.594600</LongitudeDegrees>'));
+  assert.ok(!tcxXml.includes('<Position>'));
+  const routeXml = tcx(ride, 'virtual');
+  assert.ok(routeXml.includes('<Position><LatitudeDegrees>12.9716000</LatitudeDegrees><LongitudeDegrees>77.5946000</LongitudeDegrees></Position>'));
+  assert.equal(routeXml.replace(/<Position>.*?<\/Position>/g, ''), tcxXml);
+
   assert.ok(tcxXml.includes('<AltitudeMeters>100.0</AltitudeMeters>'));
 
-  const fitBytes = fit(ride);
+  const fitBytes = fit(ride, 'virtual');
   const { Decoder: FitDecoder, Stream } = await import('../src/client/node_modules/@garmin/fitsdk/src/index.js');
   const { messages, errors } = new FitDecoder(Stream.fromByteArray(fitBytes)).read();
   assert.equal(errors.length, 0);
@@ -719,10 +723,10 @@ test('full ride power matches projected seconds beyond the graph window, includi
   power.add(999, 300);
   power.add(1000, 0);
   power.add(99010, 60);
-  assert.equal(power.average, 120);
+  assert.equal(power.average, 43);
   assert.equal(power.recent(100).length, 90);
   assert.deepEqual(power.recent(100, 3), [null, null, 60]);
-  assert.deepEqual(power.recent(3), [300, 0, null]);
+  assert.deepEqual(power.recent(3), [70.23, 0, null]);
 });
 import { PowerMotion } from '../src/workout/distance.ts';
 import { routeFeatures, cornerSpeed, riderLean } from '../src/workout/road-view.ts';
@@ -741,7 +745,7 @@ test('road speed responds to mass, position, turns and power sampling', () => {
   assert.ok(run(-6)>run(-6,70,.32,500,5));
 });
 
-test('coasting needs an initial effort and measured zeros, gaps break motion', () => {
+test('coasting needs an initial effort and measured zeros, short gaps preserve motion', () => {
   const bike = new PowerMotion();
   const step = (t,w,g=-7,id='a') => bike.step(t,id,w,g,70,9);
   step(0,0);
@@ -752,8 +756,8 @@ test('coasting needs an initial effort and measured zeros, gaps break motion', (
   assert.ok(step(4000,0)>0 && bike.speed>rolling);
   step(5000,0,12);
   assert.ok(bike.speed<rolling);
-  assert.equal(step(8000,0),0);
-  assert.equal(bike.speed,0);
+  assert.ok(step(8000,0)>0);
+  assert.ok(bike.speed>0);
   step(9000,180);
   assert.equal(step(9500,180,0,'b'),0);
   bike.reset();
@@ -806,4 +810,217 @@ test('archive transfers preserve Unicode, zeros, packet order and the existing b
   const exportedAt='2026-12-31T01:00:00.000Z';
   const raw=[...archiveChunks(backupParts(sections,exportedAt))].map(c=>c.text).join('');
   assert.deepEqual(JSON.parse(raw),{schema:'rideos-backup-v1',exportedAt,...sections});
+});
+
+import { replayPower } from '../src/workout/ride-replay.ts';
+import { timeline } from '../src/workout/activity-timeline.ts';
+import { resolveActivitySpeed, verifyIndoor } from '../src/workout/export-normalizer.ts';
+
+test('indoor FIT and TCX retain model speed and altitude without leaking GPS or raw wheel speed', () => {
+  const ride = { start: Date.UTC(2026,0,1), mode:'Smart', routeMotion:'power', routeMeters:12,
+    events:[{offset:0,active:0,running:true},{offset:3000,active:3,running:false}],
+    rows:[100,104,102].map((elevation,i)=>({offset:i*1000,block:0,target:0,elevation,
+      lat:10,lon:20,speed:13,virtualSpeedMs:i===1?undefined:6,meters:[6,6,12][i],watts:100,hr:130,cadence:80})) };
+  const gpx = routeGpx(ride);
+  assert.ok(gpx.includes('<trkpt lat="10" lon="20">') && !gpx.includes('<time>'));
+  const xml = tcx(ride);
+  assert.equal(xml.match(/<Speed>6.000/g).length,2);
+  assert.ok(!xml.includes('<Position>') && !xml.includes('<Speed>13'));
+  assert.ok(xml.includes('<DistanceMeters>12.00</DistanceMeters>'));
+  const {messages,errors} = new FitDecoder(Stream.fromByteArray(fit(ride))).read();
+  assert.deepEqual(errors,[]);
+  const session = messages.sessionMesgs[0];
+  assert.equal(session.subSport,'indoorCycling');
+  assert.deepEqual(verifyIndoor(ride,messages.recordMesgs,session),[]);
+  assert.deepEqual(verifyIndoor(ride,messages.recordMesgs.map(r=>({...r,speed:13})),session),['speed']);
+  assert.equal(session.avgPower,100);
+  assert.equal(session.avgHeartRate,130);
+  assert.equal(session.avgCadence,80);
+  assert.equal(session.totalWork,300);
+  assert.equal(session.avgSpeed,6);
+  assert.equal(messages.lapMesgs[0].subSport,'indoorCycling');
+  assert.equal(session.totalDistance,12);
+  assert.equal(session.totalAscent,4);
+  assert.equal(session.totalDescent,2);
+  assert.equal(session.minAltitude,100);
+  assert.equal(messages.lapMesgs[0].maxAltitude,104);
+  assert.deepEqual(messages.recordMesgs.map(r=>r.speed),[6,undefined,6]);
+  assert.ok(messages.recordMesgs.every(r=>r.positionLat===undefined && r.positionLong===undefined));
+  assert.equal(ride.rows[1].speed,13);
+  assert.equal(resolveActivitySpeed({...ride,routeMotion:'wheel'},ride.rows[0]),6);
+  assert.equal(timeline(ride).speedGaps,1);
+});
+
+test('power replay preserves loop overflow, packet order, silence, zero, and bounded motion', () => {
+  const route = course([{distance:0,elevation:10},{distance:30,elevation:10}]);
+  const packets = [0,1000,2000,4200,5200,10200].map((activeMs,i)=>({
+    sequence:i,source:'trainer',activeMs,elapsedMs:activeMs,values:{watts:i===5?0:250}}));
+  const ride = {packets, events:[], physics:{version:2,riderKg:70,bikeKg:9,dragArea:.32},
+    rows:Array.from({length:25},(_,i)=>({offset:i*1000,target:0,block:0}))};
+  const copy = structuredClone(ride);
+  const rows = replayPower(ride,route);
+  assert.deepEqual(rows,replayPower(ride,route));
+  assert.deepEqual(ride,copy);
+  assert.equal(rows[3].watts,undefined);
+  assert.equal(rows[10].watts,0);
+  assert.ok(rows[4].virtualSpeedMs > rows[2].virtualSpeedMs*.9);
+  assert.ok(rows[9].motionEstimated);
+  assert.ok(rows[19].block >= 2);
+  assert.equal(rows[20].meters,rows[24].meters);
+  assert.ok(rows.slice(1).every((r,i)=>r.meters>=rows[i].meters));
+});
+
+test('power records require continuous time and measured samples', () => {
+  const rows = Array.from({length:5},(_,i)=>({offset:i*1000,watts:100}));
+  assert.equal(powerCurve(rows)[0].watts,100);
+  rows[4].offset+=2000;
+  assert.equal(powerCurve(rows)[0].watts,null);
+  assert.equal(routeStopped(0,undefined,0),false);
+  assert.equal(routeStopped(0,0,undefined),false);
+});
+
+test('irregular sensor intervals preserve peaks, work, silence and packet precision', () => {
+  const rows = Array.from({length:3},(_,i)=>({offset:i*1000,target:0,block:0}));
+  const packets = [
+    {activeMs:0,values:{watts:100,hr:120,cadence:80}},
+    {activeMs:250,values:{watts:200,hr:140,cadence:0}},
+    {activeMs:2000,values:{watts:0}}];
+  project(packets,rows);
+  assert.equal(rows[0].watts,175);
+  assert.equal(rows[0].cadence,20);
+  assert.equal(rows[0].hr,135);
+  assert.equal(rows[1].watts,undefined);
+  assert.equal(analyse(rows).peak,200);
+  assert.equal(analyse(rows).work,.175);
+  assert.equal(analyse(rows).watts,88);
+  assert.equal(packets[1].activeMs,250);
+});
+
+test('paused power replay starts a new motion segment and TCX track', () => {
+  const route = course([{distance:0,elevation:10},{distance:300,elevation:10}]);
+  const ride = {mode:'Smart',start:Date.UTC(2026,0,1),routeMotion:'power',
+    physics:{version:2,riderKg:70,bikeKg:9,dragArea:.32},
+    packets:[{activeMs:0,elapsedMs:0,source:'a',values:{watts:250}},
+      {activeMs:2000,elapsedMs:9000,source:'a',values:{watts:0}}],
+    events:[{active:0,running:true,offset:0},{active:2,running:false,offset:2000,reason:'manual'},
+      {active:2,running:true,offset:9000},{active:3,running:false,offset:10000}],
+    rows:[0,1000,9000].map(offset=>({offset,target:0,block:0}))};
+  ride.rows = replayPower(ride,route);
+  assert.equal(ride.rows[2].virtualSpeedMs,0);
+  assert.equal(ride.rows[1].meters,ride.rows[2].meters);
+  assert.equal(timeline(ride).paused,7);
+  assert.ok(tcx(ride).includes('</Track><Track>'));
+});
+
+import { activityFtp } from '../src/workout/ftp-history.ts';
+test('saved FTP wins over retroactive changes and legacy lookup ignores future entries', () => {
+  const history = [{effectiveMs:300,watts:240},{effectiveMs:100,watts:159}];
+  assert.equal(activityFtp({start:200,ftpW:180},history,200),180);
+  assert.equal(activityFtp({start:200},history,200),159);
+  assert.equal(activityFtp({start:50},history,200),200);
+});
+
+import { MotionEngine } from '../src/workout/motion-engine.ts';
+import { inspectPowerPackets } from '../src/workout/telemetry-quality.ts';
+import { withElevation, routeQuality } from '../src/workout/course.ts';
+
+test('live and replay use identical integration across irregular ticks, climbs, multiple loops and a 2.2 s gap', () => {
+  const route = course([{distance:0,elevation:6},{distance:30,elevation:8},{distance:60,elevation:6}]);
+  const physics = {version:2, riderKg:70,bikeKg:9,dragArea:.32,rolling:.005,airDensity:1.17};
+  const engine = new MotionEngine(route,physics);
+  const rows = [], packets = [], emit = row=>rows.push(row);
+  for(let t=0;t<90000;t+=100) {
+    if (t%500===0) engine.advance(t+13,emit);
+    if (t%200===0 && (t<=20000 || t>=22200)) {
+      const watts = t%1000===0 ? 250 : 160;
+      const activeMs=t+37;
+      packets.push({activeMs,elapsedMs:activeMs,source:'p',values:{watts}});
+      engine.advance(activeMs,emit,{source:'p',watts});
+    }
+  }
+  engine.advance(90000,emit);
+  const replay = replayPower({rows,packets,physics,routeProfile:route,events:[]});
+  assert.equal(rows.length,90);
+  assert.ok(rows.at(-1).block>4);
+  assert.deepEqual(rows.map(r=>r.meters),replay.map(r=>r.meters));
+  assert.equal(replay[21].watts,undefined);
+  assert.ok(replay[21].virtualSpeedMs>0);
+  assert.equal(inspectPowerPackets(packets).gaps[0].ms,2200);
+});
+
+test('target loops stop exactly at the requested distance and checkpoint restore skips recorded seconds', () => {
+  const route = course([{distance:0,elevation:0},{distance:30,elevation:0}]);
+  const engine = new MotionEngine(route,{version:2,riderKg:65,bikeKg:9,dragArea:.32});
+  engine.limit = 60;
+  engine.restore(5010,25);
+  const rows = [], emit = row => rows.push(row);
+  for (let t=5010;t<20000;t+=200) engine.advance(t,emit,{source:'x',watts:300});
+  assert.equal(rows[0].offset,5000);
+  assert.equal(engine.meters,60);
+  assert.ok(rows.every(r=>r.meters<=60));
+});
+
+test('terrain selection preserves base geometry and original elevation, rejects incompatible distance', () => {
+  const route = course([{distance:0,lat:10,lon:70,elevation:10},{distance:100,lat:10,lon:70.001,elevation:10}]);
+  const heights = course([{distance:0,elevation:5},{distance:100,elevation:30}]);
+  const selected = withElevation(route,heights);
+  assert.equal(route.ascent,0);
+  assert.equal(selected.points.length,21);
+  assert.equal(selected.points.at(-1).lon,70.001);
+  assert.equal(selected.ascent,25);
+  assert.equal(routeQuality(selected).steep,true);
+  assert.throws(()=>withElevation(route,course([{distance:0,elevation:5},{distance:110,elevation:30}])));
+});
+
+test('counter analysis separates pauses and Android reception from JS delay',()=>{
+  const packets = [[0,0,0,255],[250,250,250,0],[2450,2450,500,1],[2600,9450,7500,2]].map(
+    ([activeMs,elapsedMs,nativeReceivedAt,deviceEventCount])=>({activeMs,elapsedMs,nativeReceivedAt,deviceEventCount,source:'a',values:{watts:0}}));
+  const stats = inspectPowerPackets(packets);
+  assert.equal(stats.rollovers,1);
+  assert.equal(stats.counterSkips,0);
+  assert.equal(stats.gaps.length,1);
+  assert.equal(stats.gaps[0].nativeMs,250);
+  assert.equal(stats.maxBridgeDelayChangeMs,1950);
+});
+
+test('45-minute synthetic flyover replay survives 204-second recurring gaps and round-trips indoors', () => {
+  const routeProfile = course([{distance:0,elevation:5.4},{distance:2000,elevation:10.2},
+    {distance:4000,elevation:5.4},{distance:6000,elevation:6},{distance:8450,elevation:5.4}]);
+  const ride = { start:Date.UTC(2026,0,1),mode:'Smart',style:'Route',routeMotion:'power',routeProfile,
+    physics:{version:2,riderKg:70,bikeKg:9,dragArea:.32},loopMode:'continuous',
+    events:[{active:0,offset:0,running:true},{active:2700,offset:2700000,running:false}],
+    rows:Array.from({length:2700},(_,i)=>({target:0,offset:i*1000})),packets:[] };
+  for(let t=0;t<2700000;t+=250) {
+    if(t>=204000 && t%204000<2000) continue;
+    ride.packets.push({ sequence:ride.packets.length,activeMs:t,elapsedMs:t,source:'fixture',
+      values:{watts:95,cadence:82,speed:3.6,...(t<900000?{hr:133}:{})} });
+  }
+  ride.rows=replayPower(ride);
+  ride.routeMeters=ride.rows.at(-1).meters;
+  ride.elevationGainM=ascentBetween(routeProfile,0,ride.routeMeters);
+  assert.equal(inspectPowerPackets(ride.packets).gaps.length,13);
+  assert.equal(ride.rows.filter(row=>row.watts===undefined).length,26);
+  assert.ok(ride.rows.slice(10).every(row=>row.virtualSpeedMs>4));
+  assert.ok(ride.routeMeters>16900);
+  assert.equal(ride.rows[1000].hr,undefined);
+  const {messages,errors}=new FitDecoder(Stream.fromByteArray(fit(ride))).read();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(verifyIndoor(ride,messages.recordMesgs,messages.sessionMesgs[0]),[]);
+  const xml=tcx(ride);
+  assert.equal(xml.match(/<Trackpoint>/g).length,2700);
+  assert.ok(!xml.includes('<Position>'));
+  const distances=[...xml.matchAll(/<DistanceMeters>([0-9.]+)<\/DistanceMeters>/g)];
+  assert.ok(Math.abs(+distances.at(-1)[1]-ride.routeMeters)<.01);
+});
+
+test('route TCX preserves virtual motion and skips incomplete coordinates across pauses', () => {
+  const ride = { mode:'Smart', start:Date.UTC(2026,0,1), events:[], routeMotion:'power',
+    rows:[0,1000,5000].map((offset,i)=>({offset, block:0, lat:0, lon:i===1?undefined:-1,
+      speed:13, virtualSpeedMs:6, meters:6*(i+1), elevation:10, watts:130})) };
+  const xml = tcx(ride,'virtual');
+  assert.equal(xml.match(/<Position>/g).length,2);
+  assert.equal(xml.match(/<Speed>6.000/g).length,3);
+  assert.ok(xml.includes('</Track><Track>'));
+  assert.ok(!tcx(ride).includes('<Position>'));
+  assert.throws(()=>tcx({...ride,mode:'Simulator'},'virtual'),/Simulated/);
 });

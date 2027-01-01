@@ -220,10 +220,8 @@ export class SyncClient {
       let packetsSent = 0;
       for (const ride of ridesToSync) {
         if (!ride.packets?.length) continue;
-        const maxElapsedMs = Math.max(
-          ride.rows.length * 1000,
-          ...ride.packets.map(p => Math.max(0, Math.round(p.elapsedMs)))
-        );
+        const maxElapsedMs = ride.packets.reduce((max, p) => Math.max(max, Math.round(p.elapsedMs)),
+          ride.events.at(-1)?.offset ?? ride.rows.length * 1000);
         const orderedEvents = [...(ride.events ?? [])].sort((a, b) => a.offset - b.offset);
         for (let i = 0; i < ride.packets.length; i += TELEMETRY_CHUNK_SIZE) {
           const chunk = ride.packets.slice(i, i + TELEMETRY_CHUNK_SIZE).map(p => {
@@ -330,10 +328,10 @@ export class SyncClient {
         });
         const totalSeconds = Math.max(
           remote.activeSeconds,
-          packets.length ? Math.floor(Math.max(...packets.map(p => p.activeMs)) / 1000) + 1 : 0
+          packets.reduce((n, p) => Math.max(n, Math.floor(p.activeMs / 1000) + 1), 0)
         );
         const rows: Second[] = Array.from({ length: totalSeconds }, (_, offset) => ({
-          offset,
+          offset: offset * 1000,
           target: 0,
           block: 0
         }));

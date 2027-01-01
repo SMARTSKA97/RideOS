@@ -44,6 +44,8 @@ export function course(input: Point[]): Route {
   const points: Point[] = [];
   let ascent = 0, missing = false;
   for (const p of input) {
+    if ((p.lat !== undefined && (!Number.isFinite(p.lat) || Math.abs(p.lat) > 90)) ||
+        (p.lon !== undefined && (!Number.isFinite(p.lon) || Math.abs(p.lon) > 180))) throw Error('Invalid route coordinates.');
     if (!Number.isFinite(p.distance) || p.distance < 0 ||
         (p.elevation !== undefined && (!Number.isFinite(p.elevation) || p.elevation < -500 || p.elevation > 9000)))
       throw Error('Invalid route distance or elevation.');
@@ -65,7 +67,7 @@ export function course(input: Point[]): Route {
   if (points.length < 2 || points[0].distance !== 0 || length < 30 || length > 1000000)
     throw Error('Use a continuous course between 30 m and 1,000 km.');
   const heights = Array.from({length:301}, (_,i) => missing ? 0 : elevationAt(points, length * i / 300));
-  const min = Math.min(...heights), span = Math.max(1,Math.max(...heights)-min);
+  const min = Math.min(...heights), span = Math.max(30,Math.max(...heights)-min);
   const profile = heights.map((h,i) => i + ',' + (85 - (h - min) / span * 75).toFixed(1)).join(' ');
   return { points, length, ascent: missing ? null : ascent, profile };
 }
@@ -134,38 +136,44 @@ export function trimRoute(route: Route, startMeters: number, endMeters: number):
  * Positive elevation gain (m) climbed across a route segment [fromTotal, toTotal].
  * Handles partial routes and repeated loops; returns null if route has no elevation.
  */
+// Cache point-to-point gain so a long course is not rescanned at each packet.
+const cumulative = new WeakMap<Route, Float64Array>();
 export function ascentBetween(route: Route, fromTotal: number, toTotal: number): number | null {
   if (route.ascent === null || route.length <= 0) return null;
   if (!Number.isFinite(fromTotal) || !Number.isFinite(toTotal) || toTotal <= fromTotal) return 0;
-  const len = route.length;
-  let total = 0;
-  let cursor = Math.max(0, fromTotal);
-  const end = Math.max(cursor, toTotal);
-
-  while (cursor < end) {
-    const lapIdx = Math.floor(cursor / len);
-    const lapStart = lapIdx * len;
-    const segStart = cursor - lapStart;
-    const segEnd = Math.min(len, end - lapStart);
-
-    let prev = elevationAt(route.points, segStart);
-    for (const p of route.points) {
-      if (p.distance <= segStart || p.distance >= segEnd) continue;
-      if (p.elevation !== undefined) {
-        if (p.elevation > prev) total += p.elevation - prev;
-        prev = p.elevation;
-      }
-    }
-    const endElev = elevationAt(route.points, segEnd);
-    if (endElev > prev) total += endElev - prev;
-
-    cursor = lapStart + segEnd;
-    if (segEnd === len && cursor < end) {
-      // Exact loop boundary: continue into the next lap.
-      cursor = (lapIdx + 1) * len;
-    }
+  const points = route.points;
+  let gain = cumulative.get(route);
+  if (!gain) {
+    gain = new Float64Array(points.length);
+    for (let i = 1; i < points.length; i++)
+      gain[i] = gain[i-1] + Math.max(0, points[i].elevation! - points[i-1].elevation!);
+    cumulative.set(route, gain);
   }
-  return total;
+  function at(meters: number) {
+    if (meters <= 0) return 0;
+    const laps = Math.floor(meters / route.length);
+    const local = meters - laps * route.length;
+    let lo = 0, hi = points.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid].distance <= local) lo = mid;
+      else hi = mid;
+    }
+    return laps * gain![points.length - 1] + gain![lo] + Math.max(0, elevationAt(points, local) - points[lo].elevation!);
+  }
+  return Math.max(0, at(toTotal) - at(fromTotal));
+}
+
+/** Attach a separately selected, aligned profile while preserving the base geometry. */
+export function withElevation(base: Route, source: Route) {
+  if (source.ascent === null || Math.abs(base.length - source.length) > Math.max(2, base.length * .01))
+    throw Error('Use an elevation track with complete heights and a distance within 1% of this route.');
+  const points: Point[] = [];
+  for (let m = 0; m < base.length - .5; m += 5) {
+    points.push({ distance: m, ...positionAt(base, m), elevation: elevationAt(source.points, source.length * m / base.length) });
+  }
+  points.push({ ...base.points.at(-1)!, elevation: source.points.at(-1)!.elevation });
+  return course(points);
 }
 
 export interface RouteMapProjection {
@@ -274,7 +282,7 @@ export function elevationColorBands(
     elevationAt(route.points, (route.length * i) / count)
   );
   const min = Math.min(...heights);
-  const span = Math.max(1, Math.max(...heights) - min);
+  const span = Math.max(30, Math.max(...heights) - min);
   const yAt = (h: number) => (height - 8 - ((h - min) / span) * (height - 18)).toFixed(1);
   const bands: ElevationBand[] = [];
 
@@ -321,4 +329,20 @@ export function ridingProfile(route: Route): Route {
     }
     return { ...p, elevation: sum / 400 };
   }));
+}
+
+export function routeQuality(route: Route) {
+  if (route.ascent === null) return null;
+  let low = Infinity, high = -Infinity, min = Infinity, max = -Infinity;
+  for (const p of route.points) {
+    low = Math.min(low, p.elevation!);
+    high = Math.max(high, p.elevation!);
+  }
+  for (let d = 0; d <= route.length; d += 5) {
+    const g = gradeAt(route, d)!;
+    min = Math.min(min, g);
+    max = Math.max(max, g);
+  }
+  const terrain = Math.max(max, -min) < 2 ? 'Flat' : Math.max(max, -min) < 6 ? 'Rolling' : 'Hilly';
+  return { terrain, range: high - low, min, max, steep: min < -20 || max > 20 };
 }

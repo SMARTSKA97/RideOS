@@ -35,6 +35,7 @@ export class ActiveRidePage {
     const p = this.course.open() ? undefined : this.session.workout().ftpTest;
     return p === 'ramp' || p === 'ramp-lite';
   });
+  readonly ftp = computed(() => this.session.ftpSnapshot() ?? this.settings.value().ftp);
   readonly ftpLabel = computed(() => {
     const p = this.course.open() ? undefined : this.session.workout().ftpTest;
     return p ? getFtpTestSpec(p).shortName : '';
@@ -50,19 +51,27 @@ export class ActiveRidePage {
   });
 
   /** Zwift-style zone color for the big power readout. */
-  readonly powerColor = computed(() => powerZoneColor(this.shownWatts(), this.settings.value().ftp));
+  readonly powerColor = computed(() => powerZoneColor(this.shownWatts(), this.ftp()));
 
   readonly zone = computed(() => {
     const w = this.shownWatts();
     if (w === null) return null;
-    return cogganZones(this.settings.value().ftp).find(z => z.maxWatts === null || w <= z.maxWatts);
+    return cogganZones(this.ftp()).find(z => z.maxWatts === null || w <= z.maxWatts);
   });
 
   readonly avgPowerW = this.session.averagePower;
   readonly showMap = signal(this.settings.value().calm || matchMedia('(prefers-reduced-motion: reduce)').matches);
+  readonly slopeStatus = computed(() => {
+    const entry = this.control.diagnostics.latestGrade();
+    if (!entry) return 'No grade response';
+    const scale = entry.protocol === 'ftms' ? 100 : 1;
+    const confirmed = entry.status === 'accepted' && entry.acknowledged !== undefined;
+    return 'Command ' + (entry.sent / scale).toFixed(2) + '% / ' +
+      (confirmed ? 'accepted ' + (entry.acknowledged! / scale).toFixed(2) + '%' : entry.status + ', effect unknown');
+  });
   readonly roadSpeed = computed(() => {
     const data = this.devices.live();
-    if (this.session.usePowerMotion() && (data.watts === undefined || !this.session.running())) return undefined;
+    if (this.session.usePowerMotion() && !this.session.running()) return undefined;
     return this.course.displaySpeed(data.speed);
   });
   readonly wattsPerKg = computed(() => {
@@ -70,8 +79,8 @@ export class ActiveRidePage {
     const watts = this.shownWatts();
     return kg && watts !== null ? (watts / kg).toFixed(2) : null;
   });
-  readonly zones = computed(() => cogganZones(this.settings.value().ftp)
-    .map(z => ({...z, color: powerZoneColor((z.minWatts + (z.maxWatts ?? z.minWatts + 10)) / 2, this.settings.value().ftp)})));
+  readonly zones = computed(() => cogganZones(this.ftp())
+    .map(z => ({...z, color: powerZoneColor((z.minWatts + (z.maxWatts ?? z.minWatts + 10)) / 2, this.ftp())})));
   readonly profileMarker = computed(() => {
     const points = this.course.route()?.profile;
     if (!points) return 0;
@@ -217,7 +226,7 @@ export class ActiveRidePage {
 
   readonly powerSparkline = computed(() => {
     const trace = this.session.powerTrace();
-    return this.buildSparkline(trace, 0, Math.max(150, this.settings.value().ftp), 260, 44);
+    return this.buildSparkline(trace, 0, Math.max(150, this.ftp()), 260, 44);
   });
 
   blockClass(index: number, effort: boolean): string {

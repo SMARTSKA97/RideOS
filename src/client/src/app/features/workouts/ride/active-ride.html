@@ -58,6 +58,9 @@
   }
 
   @let live = devices.live();
+  @if (course.gapMs() >= 5000) {
+    <p role="status">Power signal lost. Coasting for up to 10 seconds before pausing.</p>
+  }
   @if (course.routing() && course.route(); as route) {
     <section class="route-overview cockpit-card overflow-hidden tabular-nums">
       <div class="relative grid grid-cols-[1fr_auto] items-center bg-[linear-gradient(130deg,#10262d,#10171c)]" [class.road-mode]="!showMap() || !routeMap()">
@@ -104,6 +107,9 @@
           @if (ahead(); as next) { <span class="mt-2 block text-xs text-muted">Next {{next.meters}} m</span><strong>{{next.grade}}%</strong> }
         </div>
       </div>
+      @if (route.ascent !== null && control.active()) {
+        <p class="px-3 text-xs">Difficulty {{course.scale()}}% / scaled {{(course.grade()! * course.scale() / 100).toFixed(2)}}% / {{slopeStatus()}}</p>
+      }
       @if (route.ascent !== null) {
         @if (course.climb(); as hill) {
           <div class="flex justify-between bg-[#20282b] px-3 py-1 text-xs font-semibold">

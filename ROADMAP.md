@@ -2,6 +2,10 @@
 
 Reviewed 30 December 2026 against d51ae84, the v1.0.0 audit and the reported D900 ride. Versions below are proposed release boundaries. A checked-in feature, a passing synthetic test and a physical test answer different questions.
 
+## 1.6.0 - Physics, accuracy and data integrity
+
+Power routes share a 50 ms simulation grid with offline replay. Review includes timing, trainer feedback, sensor gaps, energy estimates, saved FTP and a Garmin SDK check. Indoor exports omit coordinates by default. Terrain and trusted profile files require an explicit choice. Capture D900 and Android evidence and check live Strava classification before distribution. Original private recordings stay outside source control.
+
 ## D900 route test
 
 Check weight readback and slope status in Controls. Compare target, transmitted grade and reported grade on a valley transition and a sustained low-cadence climb. Confirm the neutral restart ramp, coasting and release on hardware. Keep silent readback separate from rejection.
@@ -57,7 +61,7 @@ Power-based route motion, climb and turn guidance, FE-C feedback and optional St
 - Link installations to a rider with revocable credentials. Restrict current shared-key deployments to private use. Require per-rider authorization and isolation tests before public hosting. Validate forward migrations on disposable PostgreSQL 18. Consider TimescaleDB only after measuring query performance and host support.
 - Gate on Android to PostgreSQL to fresh browser round-trip with matching totals and decoded FIT/TCX timestamps, pauses and sensor gaps. Recovery on a second device must not require overwriting the original.
 
-### 1.6.0 · Intervals.icu delivery
+### Future · Intervals.icu delivery
 
 - Trigger the same queue worker after finalization, on startup, reconnection, scheduled retry and manual send. Persist next attempt, use bounded backoff, recover abandoned uploads and pause on authentication failure. Unify API-key and OAuth duplicate records. Configure OAuth only when its server is available.
 - Test offline finish, online finish, authorization refresh, restart, ambiguous upload acknowledgement and repeated manual send. Confirm one remote activity per ride. Retain FIT fallback. Verify 14-day plan import, repeated import, changes, cancellations and unsupported workout steps.
